@@ -1,0 +1,44 @@
+[Unit]
+Description=sid - backend FastAPI e server MCP (https://sid.restservice.it)
+After=network-online.target mongod-replica1.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=sid
+Group=sid
+WorkingDirectory=/srv/sid/backend
+EnvironmentFile=/srv/sid/backend/.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/sid/backend/venv/bin/uvicorn --factory app.main:crea_app --host 127.0.0.1 --port 8007 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header --log-level warning
+Restart=on-failure
+RestartSec=3
+# Stesse protezioni di rstask-backend.service
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+ReadWritePaths=/var/lib/sid
+
+[Install]
+WantedBy=multi-user.target
