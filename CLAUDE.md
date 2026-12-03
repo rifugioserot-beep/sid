@@ -81,5 +81,6 @@ utente `sid`, 127.0.0.1:8007, stesse protezioni di rsTask), **mai con PM2**.
 - Client Google del progetto «sid»: ambiti solo `openid`, `userinfo.email`, `userinfo.profile`.
 
 ## Stato e prossime fasi
-F1 in linea il 03/12/2026, in attesa del collaudo dell'owner dentro Claude; repo GitHub da creare. Poi F2 WuBook e
+F1 in linea il 03/12/2026, in attesa del collaudo dell'owner dentro Claude. Repo: `git@github.com:rifugioserot-beep/
+sid.git` (privato; push via SSH come rsTask: l'HTTPS del server non ha credenziali per questo repo). Poi F2 WuBook e
 Fatture in Cloud, F3 MCP di rsTask, F4 regole sulla posta, F5 Drive e calendari, F6 MCP di RS (dettagli nel piano).
