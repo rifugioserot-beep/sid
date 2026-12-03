@@ -1,0 +1,137 @@
+"""Punto d'ingresso del backend di sid: l'app FastAPI (gestionale, accesso con Google, server OAuth per Claude) e,
+davanti, lo smistamento verso il server MCP.
+
+Avvio in produzione (systemd): `uvicorn --factory app.main:crea_app` (legge le impostazioni dall'ambiente).
+I test chiamano `crea_app(impostazioni, orologio=OrologioFinto(...), trasporto_esterno=Smistatore(...))` e aprono il
+ciclo di vita con `app.fastapi.router.lifespan_context(app.fastapi)`.
+
+Struttura copiata da rsTask (`app/main.py`), con i soli servizi di sid. Il server MCP (`/mcp` e i suoi metadati RFC
+9728 sotto `/.well-known/oauth-protected-resource`) non passa dai middleware dell'app (CSRF, limite del corpo): lo
+smista `AppSid` prima, ed è difeso dal solo token Bearer che sid stesso ha dato a Claude.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+import httpx
+from fastapi import FastAPI
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.monitoring import CommandListener
+from starlette.datastructures import State
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app.account import repository as repo_account
+from app.account.google import ClienteGoogleOidc
+from app.account.repository import RepositoryTokenMonouso, RepositoryUtenti
+from app.account.rotte import router as rotte_account
+from app.account.servizio import ServizioAccesso
+from app.database import crea_client, crea_indici
+from app.dipendenze import Servizi
+from app.errori import MiddlewareErroriImprevisti, registra_gestori
+from app.impostazioni import Impostazioni
+from app.orologio import Orologio, adesso
+from app.registro import servizio as registro
+from app.registro.servizio import RegistroSicurezza
+from app.sicurezza import limiti, sessioni
+from app.sicurezza.cifratura import Cifratura
+from app.sicurezza.csrf import ESENTI_CSRF, SOLO_ORIGINE_CSRF, MiddlewareCsrf
+from app.sicurezza.intestazioni import MiddlewareIntestazioni
+from app.sicurezza.limiti import Limitatore, MiddlewareLimiteCorpo
+from app.sicurezza.sessioni import GestoreSessioni
+from app.sito.rotte import router as rotte_sito
+
+log = logging.getLogger("sid")
+
+# Le API ricevono solo JSON piccoli: oltre 1 MiB, 413 senza leggere il resto del corpo (come rsTask)
+LIMITE_CORPO_RICHIESTA = 1024 * 1024
+
+# Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
+TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI]
+
+
+def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient) -> Servizi:
+    cifratura = Cifratura(imp.byte_cifratura, imp.byte_indici, imp.byte_firme)
+    gestore_sessioni = GestoreSessioni(db, durata=timedelta(days=imp.durata_sessione_giorni),
+                                       inattivita=timedelta(days=imp.inattivita_sessione_giorni), orologio=orologio)
+    google = (ClienteGoogleOidc(http, client_id=imp.google_client_id, client_secret=imp.google_client_secret,
+                                orologio=orologio) if imp.google_configurato else None)
+    registro_sicurezza = RegistroSicurezza(db, cifratura, orologio=orologio)
+    accesso = ServizioAccesso(
+        google=google, utenti=RepositoryUtenti(db), token=RepositoryTokenMonouso(db, orologio=orologio),
+        sessioni=gestore_sessioni, cifratura=cifratura, registro=registro_sicurezza,
+        origine=imp.origine, admin_emails=imp.lista_admin, orologio=orologio)
+    return Servizi(impostazioni=imp, db=db, orologio=orologio, cifratura=cifratura, sessioni=gestore_sessioni,
+                   limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza)
+
+
+def _del_server_mcp(percorso: str) -> bool:
+    return percorso == "/mcp" or percorso.startswith("/.well-known/oauth-protected-resource")
+
+
+class AppSid:
+    """L'app ASGI completa: `/mcp` e i metadati della risorsa al server MCP (quando c'è), tutto il resto, compreso il
+    ciclo di vita, all'app FastAPI."""
+
+    def __init__(self, fastapi_app: FastAPI, mcp_app: ASGIApp | None = None):
+        self.fastapi = fastapi_app
+        self._mcp = mcp_app
+
+    @property
+    def state(self) -> State:
+        """Lo stato dell'app FastAPI: i servizi stanno lì (`state.servizi`)."""
+        return self.fastapi.state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self._mcp is not None and scope["type"] == "http" and _del_server_mcp(scope["path"]):
+            await self._mcp(scope, receive, send)
+        else:
+            await self.fastapi(scope, receive, send)
+
+
+def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = adesso,
+             trasporto_esterno: httpx.AsyncBaseTransport | None = None,
+             ascoltatori_mongo: Sequence[CommandListener] = ()) -> AppSid:
+    """`trasporto_esterno`: trasporto delle chiamate ai servizi esterni (Google). None = la rete vera; i test passano
+    lo `Smistatore` dei finti. `ascoltatori_mongo`: CommandListener di PyMongo (solo i test)."""
+    imp = impostazioni if impostazioni is not None else Impostazioni()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # Mai dati o token nei log, anche alzando il livello: httpx scrive ogni richiesta con l'URL completo, PyMongo in
+    # DEBUG scrive i comandi con i documenti interi
+    for rumoroso in ("httpx", "httpcore", "pymongo"):
+        logging.getLogger(rumoroso).setLevel(logging.WARNING)
+
+    @asynccontextmanager
+    async def ciclo_di_vita(app: FastAPI) -> AsyncIterator[None]:
+        client = crea_client(imp.mongo_url, ascoltatori=ascoltatori_mongo)
+        try:
+            db = client[imp.mongo_db]
+            await crea_indici(db, TUTTI_GLI_INDICI)
+            async with httpx.AsyncClient(transport=trasporto_esterno, timeout=10,
+                                         headers={"User-Agent": "sid-backend"}) as http:
+                app.state.servizi = costruisci_servizi(db, imp, orologio, http)
+                log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
+                yield
+        finally:
+            await client.close()
+
+    app = FastAPI(
+        title=imp.nome_sito,
+        lifespan=ciclo_di_vita,
+        # Niente Swagger UI né ReDoc (CDN bloccati dalla CSP delle API); lo schema JSON solo fuori produzione
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None if imp.in_produzione else "/api/openapi.json",
+    )
+    registra_gestori(app)
+    # L'ultimo middleware aggiunto è il più esterno. Ordine dall'esterno: errori imprevisti, intestazioni, CSRF,
+    # limite al corpo
+    app.add_middleware(MiddlewareLimiteCorpo, massimo=LIMITE_CORPO_RICHIESTA)
+    app.add_middleware(MiddlewareCsrf, origine=imp.origine, esenti=ESENTI_CSRF, solo_origine=SOLO_ORIGINE_CSRF)
+    app.add_middleware(MiddlewareIntestazioni)
+    app.add_middleware(MiddlewareErroriImprevisti)
+    app.include_router(rotte_sito)
+    app.include_router(rotte_account)
+    return AppSid(app)

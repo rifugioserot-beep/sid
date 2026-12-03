@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+backend/venv/
+backend/.env
+.pytest_cache/
+.ruff_cache/
+# Node / Angular
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/

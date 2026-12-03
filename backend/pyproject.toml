@@ -1,0 +1,30 @@
+[project]
+name = "rstask-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# PLE2502 e PLE2515: controlli bidirezionali e spazio di larghezza zero scritti come caratteri veri nel sorgente
+# (invisibili a chi rilegge): vanno scritti con le sequenze di escape \uXXXX
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF", "PLE2502", "PLE2515"]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # caratteri accentati e apostrofi tipografici nei testi italiani
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]  # assert e segreti finti nei test
+# Le prove nel browser si lanciano come script: gli import di app/ vengono dopo il sys.path del backend
+"tests_e2e/*" = ["S101", "E402"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+# Solo test_*: con il predefinito test* anche `testo_giorno` o `testo_breve` importati in un test sarebbero «test»
+python_functions = ["test_*"]
+# Uscita dei test pulita: un avviso (deprecazione, risorsa non chiusa…) fa fallire il test che lo provoca
+filterwarnings = ["error"]

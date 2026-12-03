@@ -1,0 +1,9 @@
+# Dipendenze dirette del backend di sid: le stesse versioni di rsTask (che le ha da Corda Rossa), più l'SDK MCP
+fastapi==0.143.1
+starlette==1.8.0  # importata direttamente dai middleware (stessa versione che FastAPI installa in Corda Rossa)
+uvicorn[standard]==0.54.0
+pymongo==4.19.0
+pydantic==2.14.1
+pydantic-settings==2.16.0
+cryptography==50.0.2
+httpx==0.28.1  # client HTTP verso Google e i documenti CIMD dei client OAuth, trasporto ASGI dei test
