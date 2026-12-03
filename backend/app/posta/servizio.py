@@ -204,7 +204,8 @@ class ServizioPosta:
         token, ora = secrets.token_urlsafe(32), self._ora()
         await self._download.crea(token, {"utente_id": utente_id, "casella_id": doc["_id"], "cartella": cartella,
                                           "uid": uid, "indice": indice}, ora=ora, scade_il=ora + DURATA_LINK)
-        return {"nome": nome, "tipo": tipo, "dimensione": len(contenuto), "link": f"{self._origine}/api/allegati/{token}",
+        link = f"{self._origine}/api/allegati/{token}"
+        return {"nome": nome, "tipo": tipo, "dimensione": len(contenuto), "link": link,
                 "valido_minuti": int(DURATA_LINK.total_seconds() // 60)}
 
     async def scarica_allegato(self, token: str) -> tuple[str, str, bytes] | None:
