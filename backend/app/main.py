@@ -15,9 +15,11 @@ import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI
+from mcp.server.transport_security import TransportSecuritySettings
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.monitoring import CommandListener
 from starlette.datastructures import State
@@ -28,6 +30,7 @@ from app.account.google import ClienteGoogleOidc
 from app.account.repository import RepositoryTokenMonouso, RepositoryUtenti
 from app.account.rotte import router as rotte_account
 from app.account.servizio import ServizioAccesso
+from app.connettore.server import crea_server_mcp, impostazioni_auth
 from app.database import crea_client, crea_indici
 from app.dipendenze import Servizi
 from app.errori import MiddlewareErroriImprevisti, registra_gestori
@@ -58,7 +61,8 @@ LIMITE_CORPO_RICHIESTA = 1024 * 1024
 TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI]
 
 
-def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient) -> Servizi:
+def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient, *,
+                       emittente_oauth: str) -> Servizi:
     cifratura = Cifratura(imp.byte_cifratura, imp.byte_indici, imp.byte_firme)
     gestore_sessioni = GestoreSessioni(db, durata=timedelta(days=imp.durata_sessione_giorni),
                                        inattivita=timedelta(days=imp.inattivita_sessione_giorni), orologio=orologio)
@@ -72,7 +76,7 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
     oauth = ServizioOAuth(RepositoryOAuth(db), emittente=imp.origine, risorsa=imp.url_mcp, orologio=orologio)
     return Servizi(impostazioni=imp, db=db, orologio=orologio, cifratura=cifratura, sessioni=gestore_sessioni,
                    limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza,
-                   oauth=oauth, emittente_oauth=imp.origine)
+                   oauth=oauth, emittente_oauth=emittente_oauth)
 
 
 def _del_server_mcp(percorso: str) -> bool:
@@ -111,6 +115,10 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     for rumoroso in ("httpx", "httpcore", "pymongo"):
         logging.getLogger(rumoroso).setLevel(logging.WARNING)
 
+    # L'emittente OAuth nella forma esatta in cui l'SDK lo scrive nei metadati della risorsa (RFC 9728): i metadati
+    # del server di autorizzazione (RFC 8414) devono dichiarare lo stesso, carattere per carattere
+    emittente_oauth = str(impostazioni_auth(imp).issuer_url)
+
     @asynccontextmanager
     async def ciclo_di_vita(app: FastAPI) -> AsyncIterator[None]:
         client = crea_client(imp.mongo_url, ascoltatori=ascoltatori_mongo)
@@ -119,9 +127,11 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
             await crea_indici(db, TUTTI_GLI_INDICI)
             async with httpx.AsyncClient(transport=trasporto_esterno, timeout=10,
                                          headers={"User-Agent": "sid-backend"}) as http:
-                app.state.servizi = costruisci_servizi(db, imp, orologio, http)
-                log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
-                yield
+                app.state.servizi = costruisci_servizi(db, imp, orologio, http, emittente_oauth=emittente_oauth)
+                # Il gestore delle sessioni MCP: un'app montata non riceve il ciclo di vita, lo apre l'app ospite
+                async with server_mcp.session_manager.run():
+                    log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
+                    yield
         finally:
             await client.close()
 
@@ -145,4 +155,12 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.include_router(rotte_metadati_oauth)
     app.include_router(rotte_oauth)
     app.include_router(rotte_collegamenti)
-    return AppSid(app)
+
+    # Il server MCP: legge i servizi costruiti nel ciclo di vita; accetta solo il nome del sito come Host e come
+    # Origin (protezione dal DNS rebinding dell'SDK)
+    server_mcp = crea_server_mcp(imp, lambda: app.state.servizi)
+    app_mcp = server_mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        transport_security=TransportSecuritySettings(allowed_hosts=[urlsplit(imp.origine).netloc],
+                                                     allowed_origins=[imp.origine]))
+    return AppSid(app, app_mcp)

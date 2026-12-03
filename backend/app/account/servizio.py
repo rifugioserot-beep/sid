@@ -1,8 +1,8 @@
 """Accesso con Google, utente della sessione, uscita: la logica dietro le rotte /api/auth.
 
 Copiato da rsTask, che l'aveva da Corda Rossa (`account/accesso.py`) e ridotto al solo Google: niente password,
-2FA o registrazione a passi (il primo accesso crea l'account). A differenza di Corda Rossa, state, nonce e verificatore PKCE non stanno
-in un cookie cifrato ma in Mongo (`token_monouso`, 10 minuti, monouso), legati al browser da un cookie: così uno
+2FA o registrazione a passi (il primo accesso crea l'account). A differenza di Corda Rossa, state, nonce e
+verificatore PKCE non stanno in un cookie cifrato ma in Mongo (`token_monouso`, 10 minuti, monouso), legati al browser da un cookie: così uno
 state si usa una volta sola, anche se qualcuno ricopia l'indirizzo di ritorno.
 
 Ritorno ripetuto (correzione di rsTask del 22/10/2026): con il sito installato come app su Android, il ritorno da Google
@@ -275,11 +275,21 @@ class ServizioAccesso:
         return UtenteCorrente(doc=doc, sessione=sessione, admin=doc["email_indice"] in self._admin_indici)
 
     def profilo(self, utente: UtenteCorrente) -> UtenteSessione:
+        return self._profilo(utente.doc, admin=utente.admin)
+
+    async def profilo_per_id(self, utente_id: ObjectId) -> UtenteSessione | None:
+        """Il profilo di un utente attivo dal suo id (il server MCP conosce solo l'id del token), oppure None."""
+        doc = await self._utenti.per_id(utente_id)
+        if doc is None or doc["stato"] != STATO_ATTIVO:
+            return None
+        return self._profilo(doc, admin=doc["email_indice"] in self._admin_indici)
+
+    def _profilo(self, doc: dict, *, admin: bool) -> UtenteSessione:
         return UtenteSessione(
-            id=str(utente.id),
-            nome=self._cifratura.decifra(utente.doc["nome"], contesto=CONTESTO_NOME),
-            email=self._cifratura.decifra(utente.doc["email"], contesto=CONTESTO_EMAIL),
-            admin=utente.admin,
+            id=str(doc["_id"]),
+            nome=self._cifratura.decifra(doc["nome"], contesto=CONTESTO_NOME),
+            email=self._cifratura.decifra(doc["email"], contesto=CONTESTO_EMAIL),
+            admin=admin,
         )
 
     async def esci(self, token: str, *, ip: str) -> None:

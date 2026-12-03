@@ -9,6 +9,7 @@ client HTTP.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import gc
 import os
@@ -140,13 +141,38 @@ def client_http(app: AppSid, *, ip: str = IP_CLIENT, **opzioni_trasporto) -> htt
 
 
 @asynccontextmanager
+async def ciclo_di_vita(app: AppSid) -> AsyncIterator[None]:
+    """Il ciclo di vita dell'app tenuto aperto da un task suo, come fa uvicorn. Il gestore delle sessioni MCP è un
+    task group di anyio, che va chiuso nello stesso task in cui si è aperto, mentre pytest-asyncio può chiudere una
+    fixture in un altro task."""
+    pronto, fine = asyncio.Event(), asyncio.Event()
+
+    async def tieni_aperto() -> None:
+        async with app.fastapi.router.lifespan_context(app.fastapi):
+            pronto.set()
+            await fine.wait()
+
+    compito = asyncio.create_task(tieni_aperto())
+    attesa = asyncio.create_task(pronto.wait())
+    await asyncio.wait({compito, attesa}, return_when=asyncio.FIRST_COMPLETED)
+    if compito.done():  # l'avvio è fallito: l'errore vero, non un'attesa infinita
+        attesa.cancel()
+        compito.result()
+    try:
+        yield
+    finally:
+        fine.set()
+        await compito
+
+
+@asynccontextmanager
 async def app_avviata(impostazioni: Impostazioni, orologio: OrologioFinto, *, google: GoogleFinto | None = None,
                       **opzioni_trasporto) -> AsyncIterator[Ambiente]:
     """App con ciclo di vita completo, Google finto e un client; alla fine svuota il database. Le chiamate esterne
     passano dallo `Smistatore`: nessuna va in rete."""
     google = google if google is not None else GoogleFinto(orologio)
     app = crea_app(impostazioni, orologio=orologio, trasporto_esterno=Smistatore(**google.per_host()))
-    async with app.fastapi.router.lifespan_context(app.fastapi):
+    async with ciclo_di_vita(app):
         db = app.state.servizi.db
         try:
             # Le `chiusure` escono per prime (prima del client e prima di svuotare il database)
