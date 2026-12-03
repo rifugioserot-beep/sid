@@ -76,6 +76,30 @@ class ClienteImap(Protocol):
 
     async def salva_bozza(self, c: Connessione, *, cartella: str, messaggio: bytes) -> None: ...
 
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]: ...
+
+    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int: ...
+
+    async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str: ...
+
+
+# Le azioni sui messaggi (regole e strumenti): «cestino» e «sposta» tolgono il messaggio dalla cartella, «etichetta»
+# lo copia (in Gmail = aggiunge l'etichetta, resta in arrivo), «letto» e «importante» mettono un flag
+AZIONI = frozenset({"cestino", "sposta", "etichetta", "letto", "importante"})
+_CESTINO = ("trash", "cestino", "[gmail]/cestino", "[gmail]/trash", "inbox.trash", "inbox.cestino",
+            "deleted items", "posta eliminata")
+
+
+def cartella_cestino(cartelle: list[tuple[frozenset[str], str]]) -> str | None:
+    """Il cestino: la cartella con l'attributo \\Trash (RFC 6154), altrimenti un nome tipico."""
+    for attributi, nome in cartelle:
+        if "\\trash" in attributi:
+            return nome
+    for _, nome in cartelle:
+        if nome.lower() in _CESTINO:
+            return nome
+    return None
+
 
 def data_imap(giorno: date) -> str:
     """La data nel formato di IMAP (RFC 3501): 03-Dec-2026, con il mese in inglese."""
@@ -187,6 +211,15 @@ class ImapReale:
     async def salva_bozza(self, c: Connessione, *, cartella: str, messaggio: bytes) -> None:
         await asyncio.to_thread(self._salva_bozza, c, cartella, messaggio)
 
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+        return await asyncio.to_thread(self._nuove, c, cartella, dopo_uid, limite)
+
+    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int:
+        return await asyncio.to_thread(self._uid_massimo, c, cartella)
+
+    async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str:
+        return await asyncio.to_thread(self._azione, c, cartella, uid, tipo, destinazione)
+
     # ── nel thread ──
 
     @staticmethod
@@ -265,6 +298,82 @@ class ImapReale:
             return None
         except (OSError, imaplib.IMAP4.error) as e:
             raise ErroreImap("Il messaggio non si è potuto scaricare: riprova tra poco.") from e
+        finally:
+            self._chiudi(conn)
+
+    def _nuove(self, c: Connessione, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+        conn = self._apri(c)
+        try:
+            self._esamina(conn, cartella)
+            stato, dati = conn.uid("SEARCH", f"UID {dopo_uid + 1}:*")
+            if stato != "OK":
+                raise ErroreImap("La casella non ha accettato la ricerca della posta nuova.")
+            # «n:*» restituisce sempre l'ultimo messaggio anche se ha UID più basso: si filtra qui
+            uids = [u for u in (dati[0] or b"").split() if int(u) > dopo_uid][:limite]
+            if not uids:
+                return []
+            stato, dati = conn.uid("FETCH", b",".join(uids).decode(),
+                                   "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            return leggi_intestazioni(dati) if stato == "OK" else []
+        except (OSError, imaplib.IMAP4.error) as e:
+            raise ErroreImap("La lettura della posta nuova non è riuscita: riprova tra poco.") from e
+        finally:
+            self._chiudi(conn)
+
+    def _uid_massimo(self, c: Connessione, cartella: str) -> int:
+        conn = self._apri(c)
+        try:
+            self._esamina(conn, cartella)
+            stato, dati = conn.uid("SEARCH", "ALL")
+            uids = (dati[0] or b"").split() if stato == "OK" else []
+            return max((int(u) for u in uids), default=0)
+        except (OSError, imaplib.IMAP4.error) as e:
+            raise ErroreImap("La casella non ha risposto: riprova tra poco.") from e
+        finally:
+            self._chiudi(conn)
+
+    def _azione(self, c: Connessione, cartella: str, uid: str, tipo: str, destinazione: str) -> str:
+        """Esegue l'azione sul messaggio e restituisce la cartella di destinazione (o "" per i flag)."""
+        if tipo not in AZIONI or not _SOLO_CIFRE.fullmatch(uid):
+            raise ErroreImap("Azione non valida.")
+        conn = self._apri(c)
+        try:
+            stato, _ = conn.select(cartella_imap(cartella))  # in scrittura: flag e spostamenti
+            if stato != "OK":
+                raise ErroreImap(f"La cartella «{cartella}» non esiste in questa casella.")
+            if tipo in {"letto", "importante"}:
+                flag = "(\\Seen)" if tipo == "letto" else "(\\Flagged)"
+                if conn.uid("STORE", uid, "+FLAGS", flag)[0] != "OK":
+                    raise ErroreImap("La casella non ha accettato il cambio del messaggio.")
+                return ""
+            stato, righe = conn.list()
+            cartelle = leggi_list(righe) if stato == "OK" else []
+            if tipo == "cestino":
+                destinazione = cartella_cestino(cartelle) or ""
+                if not destinazione:
+                    raise ErroreImap("Non trovo il cestino di questa casella.")
+            elif not destinazione:
+                raise ErroreImap("Serve il nome della cartella di destinazione.")
+            elif destinazione not in {nome for _, nome in cartelle}:
+                conn.create(cartella_imap(destinazione))  # cartella o etichetta nuova
+            if tipo == "etichetta":
+                if conn.uid("COPY", uid, cartella_imap(destinazione))[0] != "OK":
+                    raise ErroreImap(f"La casella non ha accettato la copia in «{destinazione}».")
+                return destinazione
+            capacita = {str(x).upper() for x in conn.capabilities}
+            if "MOVE" in capacita and conn.uid("MOVE", uid, cartella_imap(destinazione))[0] == "OK":
+                return destinazione
+            if conn.uid("COPY", uid, cartella_imap(destinazione))[0] != "OK":
+                raise ErroreImap(f"La casella non ha accettato lo spostamento in «{destinazione}».")
+            conn.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+            # Con UIDPLUS si cancella solo questo messaggio; senza, EXPUNGE toglie i \Deleted della cartella
+            if "UIDPLUS" in capacita:
+                conn.uid("EXPUNGE", uid)
+            else:
+                conn.expunge()
+            return destinazione
+        except (OSError, imaplib.IMAP4.error) as e:
+            raise ErroreImap("L'azione sul messaggio non è riuscita: riprova tra poco.") from e
         finally:
             self._chiudi(conn)
 

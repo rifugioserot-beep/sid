@@ -76,8 +76,10 @@ def crea_server_mcp(imp: Impostazioni, servizi: Callable[[], Servizi]) -> MCPSer
     # Importato qui: gli strumenti della posta usano `LETTURA` e `utente_del_token` di questo modulo
     from app.connettore.strumenti_fic import registra_strumenti_fic
     from app.connettore.strumenti_posta import registra_strumenti_posta
+    from app.connettore.strumenti_regole import registra_strumenti_regole
     from app.connettore.strumenti_wubook import registra_strumenti_wubook
     registra_strumenti_posta(mcp, servizi)
     registra_strumenti_wubook(mcp, servizi)
     registra_strumenti_fic(mcp, servizi)
+    registra_strumenti_regole(mcp, servizi)
     return mcp

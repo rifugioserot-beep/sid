@@ -129,6 +129,22 @@ export class App implements OnInit {
     setTimeout(() => this.copiato.set(false), 2000);
   }
 
+  protected async attivaRegola(id: string, attiva: boolean): Promise<void> {
+    await this.esegui(async () => {
+      await this.api.attivaRegola(id, attiva);
+      return attiva ? 'Regola riattivata.' : 'Regola sospesa.';
+    }, 'Non sono riuscito a cambiare la regola.');
+  }
+
+  protected async togliRegola(id: string): Promise<void> {
+    if (confirm('Togliere questa regola?')) {
+      await this.esegui(async () => {
+        await this.api.togliRegola(id);
+        return 'Regola tolta.';
+      }, 'Non sono riuscito a togliere la regola.');
+    }
+  }
+
   protected tokenFic = '';
 
   protected async collegaFic(): Promise<void> {

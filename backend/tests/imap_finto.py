@@ -17,6 +17,7 @@ from app.posta.imap import Connessione, Criteri, ErroreImap, Intestazione, Prova
 class _Messaggio:
     grezzo: bytes
     letto: bool = False
+    importante: bool = False
 
 
 @dataclass
@@ -106,6 +107,44 @@ class ImapFinto:
         self.operazioni.append("scarica")
         m = self._cartella(self._entra(c), cartella).get(int(uid)) if uid.isdigit() else None
         return m.grezzo if m else None
+
+    def messaggio_in(self, host: str, utente: str, cartella: str, uid: str) -> _Messaggio | None:
+        return self._account[(host, utente)].cartelle.get(cartella, {}).get(int(uid))
+
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+        self.operazioni.append("nuove")
+        messaggi = self._cartella(self._entra(c), cartella)
+        risultato = []
+        for uid in sorted(u for u in messaggi if u > dopo_uid)[:limite]:
+            msg = message_from_bytes(messaggi[uid].grezzo, policy=POLITICA)
+            risultato.append(Intestazione(uid=str(uid), data=parsedate_to_datetime(str(msg["Date"])),
+                                          da=str(msg["From"]), oggetto=str(msg["Subject"])))
+        return risultato
+
+    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int:
+        return max(self._cartella(self._entra(c), cartella), default=0)
+
+    async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str:
+        self.operazioni.append(f"azione:{tipo}")
+        account = self._entra(c)
+        messaggi = self._cartella(account, cartella)
+        m = messaggi.get(int(uid)) if uid.isdigit() else None
+        if m is None:
+            raise ErroreImap("Messaggio non trovato.")
+        if tipo == "letto":
+            m.letto = True
+            return ""
+        if tipo == "importante":
+            m.importante = True
+            return ""
+        if tipo == "cestino":
+            destinazione = "[Gmail]/Cestino"
+        nuovo = account.prossimo_uid
+        account.prossimo_uid += 1
+        account.cartelle.setdefault(destinazione, {})[nuovo] = _Messaggio(m.grezzo, m.letto)
+        if tipo in {"cestino", "sposta"}:
+            del messaggi[int(uid)]
+        return destinazione
 
     async def salva_bozza(self, c: Connessione, *, cartella: str, messaggio: bytes) -> None:
         self.operazioni.append("bozza")

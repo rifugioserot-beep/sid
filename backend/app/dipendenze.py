@@ -22,6 +22,7 @@ from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio
 from app.posta.servizio import ServizioPosta
 from app.registro.servizio import RegistroSicurezza
+from app.regole.servizio import ServizioRegole
 from app.sicurezza.cifratura import Cifratura
 from app.sicurezza.limiti import Limitatore
 from app.sicurezza.sessioni import COOKIE_SESSIONE, GestoreSessioni
@@ -45,6 +46,7 @@ class Servizi:
     posta: ServizioPosta  # caselle collegate e operazioni sulla posta (gestionale e strumenti MCP)
     wubook: ServizioWuBook  # strutture WuBook dell'utente, camere libere e prezzi, prenotazioni
     fic: ServizioFic  # aziende di Fatture in Cloud dell'utente, fatture ricevute ed emesse
+    regole: ServizioRegole  # regole sulla posta dettate a Claude e registro delle azioni
 
 
 def servizi(request: Request) -> Servizi:

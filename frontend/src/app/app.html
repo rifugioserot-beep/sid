@@ -76,6 +76,33 @@
     </section>
 
     <section class="scheda">
+      <h2>Regole sulla posta</h2>
+      <p class="nota">Le regole si dettano a Claude, per esempio «cancella sempre le email che arrivano da WuBook».
+        sid le applica da solo alla posta nuova, ogni 2 minuti.</p>
+      @for (r of api.regole(); track r.id) {
+        <div class="riga">
+          <div><strong>«{{ r.frase }}»</strong>
+            <div class="nota">{{ r.azione }}{{ r.cartella ? ' → ' + r.cartella : '' }} · applicata {{ r.applicazioni }}
+              volte{{ r.attiva ? '' : ' · sospesa' }}</div></div>
+          <div class="azioni">
+            <button class="piccolo" [disabled]="occupato()" (click)="attivaRegola(r.id, !r.attiva)">
+              {{ r.attiva ? 'Sospendi' : 'Riattiva' }}</button>
+            <button class="piccolo" [disabled]="occupato()" (click)="togliRegola(r.id)">Togli</button>
+          </div>
+        </div>
+      } @empty {
+        <p class="nota">Nessuna regola: chiedila a Claude.</p>
+      }
+      @if (api.registro().length) {
+        <h3>Ultime azioni</h3>
+        @for (v of api.registro(); track $index) {
+          <div class="nota">{{ v.il | date: 'd/M HH:mm' }} · {{ v.azione }} · {{ v.da }} · «{{ v.oggetto }}»
+            {{ v.esito === 'fatta' ? '' : '(errore)' }}</div>
+        }
+      }
+    </section>
+
+    <section class="scheda">
       <h2>Strutture WuBook</h2>
       <p class="nota">Per le domande su camere libere, prezzi e prenotazioni. La chiave API la trovi in Zak.</p>
       @for (s of api.strutture(); track s.id) {

@@ -105,6 +105,31 @@ class ServizioPosta:
             raise ErrorePosta("Casella non trovata: chiedi l'elenco delle caselle e usa il suo id.")
         return doc
 
+    # ── per il servizio delle regole ──
+
+    async def casella_di(self, utente_id: ObjectId, casella_id: str) -> dict:
+        return await self._casella(utente_id, casella_id)
+
+    async def caselle_doc(self, utente_id: ObjectId) -> list[dict]:
+        return await self._caselle.di(utente_id)
+
+    def connessione(self, doc: dict) -> Connessione:
+        return self._connessione(doc)
+
+    async def imposta_ultimo_uid(self, doc: dict, uid: int) -> None:
+        await self._caselle.aggiorna(doc["utente_id"], doc["_id"], {"ultimo_uid": uid})
+
+    async def azione(self, utente_id: ObjectId, casella_id: str, uid: str, tipo: str, *, destinazione: str = "",
+                     cartella: str = CARTELLA_PREDEFINITA) -> dict:
+        """Cestino, sposta, etichetta, letto, importante su un messaggio (strumenti MCP)."""
+        doc = await self._casella(utente_id, casella_id)
+        try:
+            dove = await self._imap.azione(self._connessione(doc), cartella=cartella, uid=uid, tipo=tipo,
+                                           destinazione=destinazione)
+        except ErroreImap as e:
+            raise ErrorePosta(str(e)) from e
+        return {"fatto": True, "casella": doc["nome"], "uid": uid, "azione": tipo, "destinazione": dove}
+
     # ── caselle (gestionale) ──
 
     async def aggiungi(self, utente_id: ObjectId, nuova: NuovaCasella) -> dict:

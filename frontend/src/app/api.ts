@@ -38,6 +38,24 @@ export interface Collegamento {
   ultimo_uso_il: string | null;
 }
 
+export interface Regola {
+  id: string;
+  frase: string;
+  azione: string;
+  cartella: string;
+  attiva: boolean;
+  applicazioni: number;
+}
+
+export interface VoceRegistro {
+  il: string;
+  regola: string;
+  da: string;
+  oggetto: string;
+  azione: string;
+  esito: string;
+}
+
 export interface AziendaFic {
   id: string;
   nome: string;
@@ -70,6 +88,27 @@ export class Api {
   readonly collegamenti = signal<Collegamento[]>([]);
   readonly strutture = signal<StrutturaWuBook[]>([]);
   readonly aziende = signal<AziendaFic[]>([]);
+  readonly regole = signal<Regola[]>([]);
+  readonly registro = signal<VoceRegistro[]>([]);
+
+  async caricaRegole(): Promise<void> {
+    const [regole, registro] = await Promise.all([
+      firstValueFrom(this.http.get<Regola[]>('/api/regole')),
+      firstValueFrom(this.http.get<VoceRegistro[]>('/api/regole/registro')),
+    ]);
+    this.regole.set(regole);
+    this.registro.set(registro);
+  }
+
+  async attivaRegola(id: string, attiva: boolean): Promise<void> {
+    await firstValueFrom(this.http.post(`/api/regole/${id}/attiva`, { attiva }));
+    await this.caricaRegole();
+  }
+
+  async togliRegola(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`/api/regole/${id}`));
+    await this.caricaRegole();
+  }
 
   async caricaAziende(): Promise<void> {
     this.aziende.set(await firstValueFrom(this.http.get<AziendaFic[]>('/api/fic')));
@@ -97,6 +136,7 @@ export class Api {
         this.caricaCollegamenti(),
         this.caricaStrutture(),
         this.caricaAziende(),
+        this.caricaRegole(),
       ]);
     }
   }

@@ -11,6 +11,7 @@ smista `AppSid` prima, ed è difeso dal solo token Bearer che sid stesso ha dato
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -55,6 +56,11 @@ from app.posta.rotte import router_allegati as rotte_allegati
 from app.posta.servizio import ControlloHost, ServizioPosta, host_pubblico
 from app.registro import servizio as registro
 from app.registro.servizio import RegistroSicurezza
+from app.regole import repository as repo_regole
+from app.regole.compiti import ciclo_regole
+from app.regole.repository import RepositoryRegole
+from app.regole.rotte import router as rotte_regole
+from app.regole.servizio import ServizioRegole
 from app.sicurezza import limiti, sessioni
 from app.sicurezza.cifratura import Cifratura
 from app.sicurezza.csrf import ESENTI_CSRF, SOLO_ORIGINE_CSRF, MiddlewareCsrf
@@ -74,7 +80,7 @@ LIMITE_CORPO_RICHIESTA = 1024 * 1024
 
 # Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
 TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI,
-                    repo_posta.INDICI, repo_wubook.INDICI, repo_fic.INDICI]
+                    repo_posta.INDICI, repo_wubook.INDICI, repo_fic.INDICI, repo_regole.INDICI]
 
 
 def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient, *,
@@ -91,11 +97,12 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
         sessioni=gestore_sessioni, cifratura=cifratura, registro=registro_sicurezza,
         origine=imp.origine, admin_emails=imp.lista_admin, orologio=orologio)
     oauth = ServizioOAuth(RepositoryOAuth(db), emittente=imp.origine, risorsa=imp.url_mcp, orologio=orologio)
+    posta = ServizioPosta(RepositoryCaselle(db), RepositoryDownload(db), imap, cifratura, origine=imp.origine,
+                          orologio=orologio, controllo_host=controllo_host)
     return Servizi(impostazioni=imp, db=db, orologio=orologio, cifratura=cifratura, sessioni=gestore_sessioni,
                    limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza,
                    oauth=oauth, emittente_oauth=emittente_oauth,
-                   posta=ServizioPosta(RepositoryCaselle(db), RepositoryDownload(db), imap, cifratura,
-                                       origine=imp.origine, orologio=orologio, controllo_host=controllo_host),
+                   posta=posta, regole=ServizioRegole(RepositoryRegole(db), posta, imap, cifratura, orologio=orologio),
                    wubook=ServizioWuBook(RepositoryStruttureWuBook(db), cifratura, http,
                                          CacheMemoria(orologio=orologio), orologio=orologio,
                                          attesa_riprova_s=attesa_wubook_s),
@@ -159,8 +166,17 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
                                                        attesa_wubook_s=attesa_wubook_s)
                 # Il gestore delle sessioni MCP: un'app montata non riceve il ciclo di vita, lo apre l'app ospite
                 async with server_mcp.session_manager.run():
-                    log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
-                    yield
+                    # Il giro delle regole sulla posta (ogni 2 minuti), spento nei test
+                    compiti = ([asyncio.create_task(ciclo_regole(lambda: app.state.servizi.regole))]
+                               if imp.compiti_attivi else [])
+                    log.info("Backend avviato (%s, database %s, compiti %s)", imp.ambiente, imp.mongo_db,
+                             "attivi" if compiti else "spenti")
+                    try:
+                        yield
+                    finally:
+                        for compito in compiti:
+                            compito.cancel()
+                        await asyncio.gather(*compiti, return_exceptions=True)
         finally:
             await client.close()
 
@@ -188,6 +204,7 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.include_router(rotte_allegati)
     app.include_router(rotte_wubook)
     app.include_router(rotte_fic)
+    app.include_router(rotte_regole)
 
     # Il server MCP: legge i servizi costruiti nel ciclo di vita; accetta solo il nome del sito come Host e come
     # Origin (protezione dal DNS rebinding dell'SDK)
