@@ -154,6 +154,22 @@ async def test_senza_accesso_il_consenso_passa_da_google(ambiente: Ambiente) -> 
     assert consenso.headers["location"].startswith(f"{ORIGINE}/api/auth/google/inizio?dopo=%2Foauth%2Fconsenso")
 
 
+async def test_il_modulo_del_consenso_passa_anche_con_origin_null(ambiente: Ambiente) -> None:
+    """Collaudo del 03/12/2026: un modulo HTML inviato da una pagina con Referrer-Policy no-referrer arriva con
+    «Origin: null». Vale come Origin assente: passa con Sec-Fetch-Site same-origin, non con cross-site."""
+    mario = await accedi(ambiente, MARIO)
+    client_id = await registra(ambiente)
+    pagina = await apri_consenso(mario, client_id, pkce()[1])
+    assert pagina.headers["referrer-policy"] == "same-origin"
+    modulo = {"r": _campo(pagina.text, "r"), "segreto": _campo(pagina.text, "segreto"), "scelta": "consenti"}
+    estraneo = await mario.client.post("/oauth/decisione", data=modulo,
+                                       headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"})
+    assert estraneo.status_code == 403 and estraneo.json()["codice"] == "csrf"
+    r = await mario.client.post("/oauth/decisione", data=modulo,
+                                headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 303 and r.headers["location"].startswith(URI_CLAUDE + "?code=")
+
+
 async def test_il_consenso_negato_torna_a_claude_con_access_denied(ambiente: Ambiente) -> None:
     mario = await accedi(ambiente, MARIO)
     risposta = await autorizza(mario, await registra(ambiente), pkce()[1], scelta="nega")

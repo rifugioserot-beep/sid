@@ -76,7 +76,10 @@ class MiddlewareCsrf(BaseHTTPMiddleware):
 
     def _motivo_rifiuto(self, request: Request, token_cookie: str, *, doppio_invio: bool) -> str | None:
         origine = request.headers.get("origin")
-        if origine is None:
+        # «null» vale come assente: è l'Origin di un modulo HTML inviato da una pagina con Referrer-Policy
+        # no-referrer (specifica Fetch, «append a request Origin header»). Decide Sec-Fetch-Site, che il browser
+        # imposta da sé e nessuno script può falsificare (sid, 03/12/2026: la pagina di consenso OAuth)
+        if origine is None or origine == "null":
             if request.headers.get("sec-fetch-site") != "same-origin":
                 return "il browser non ha indicato da quale pagina arriva. Ricarica la pagina e riprova."
         elif origine != self._origine:
