@@ -98,6 +98,14 @@ async def test_la_registrazione_rifiuta_gli_indirizzi_di_ritorno_estranei(ambien
     assert r.json()["error"] == "invalid_redirect_uri"
 
 
+async def test_la_registrazione_con_elenchi_strani_risponde_400(ambiente: Ambiente) -> None:
+    async with client_http(ambiente.app, ip=IP_ANTHROPIC) as http:
+        for campi in ({"grant_types": [["authorization_code"]]}, {"grant_types": "authorization_code"},
+                      {"response_types": 5}, {"response_types": [{"code": 1}]}):
+            r = await http.post("/oauth/register", json={"redirect_uris": [URI_CLAUDE], **campi})
+            assert r.status_code == 400 and r.json()["error"] == "invalid_client_metadata", campi
+
+
 async def test_la_registrazione_accetta_claude_code_su_localhost(ambiente: Ambiente) -> None:
     await registra(ambiente, redirect_uris=["http://localhost:3118/callback"], client_name="Claude Code")
 
@@ -160,7 +168,7 @@ async def test_il_modulo_del_consenso_passa_anche_con_origin_null(ambiente: Ambi
     mario = await accedi(ambiente, MARIO)
     client_id = await registra(ambiente)
     pagina = await apri_consenso(mario, client_id, pkce()[1])
-    assert pagina.headers["referrer-policy"] == "same-origin"
+    assert pagina.headers["referrer-policy"] == "strict-origin"
     modulo = {"r": _campo(pagina.text, "r"), "segreto": _campo(pagina.text, "segreto"), "scelta": "consenti"}
     estraneo = await mario.client.post("/oauth/decisione", data=modulo,
                                        headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"})

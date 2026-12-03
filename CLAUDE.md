@@ -33,6 +33,8 @@ deploy/            vhost (copia del live), servizio systemd, script dell'utente 
 
 ## Comandi
 ```bash
+cd /srv/sid/backend && venv/bin/pip install -r requirements-dev.txt -c constraints.txt  # venv da zero
+cd /srv/sid/backend && venv/bin/pip freeze --exclude-editable  # → constraints.txt (sotto le 3 righe di intestazione) dopo ogni cambio di requirements
 cd /srv/sid/backend && venv/bin/python -m pytest -q          # test (mongod temporaneo, nessuna rete)
 cd /srv/sid/backend && venv/bin/ruff check app tests         # stile (riga massima 120)
 cd /srv/sid/frontend && npx ng build && rsync -a --delete dist/frontend/browser/ /var/www/sid/browser/

@@ -6,4 +6,5 @@ pymongo==4.19.0
 pydantic==2.14.1
 pydantic-settings==2.16.0
 cryptography==50.0.2
-httpx==0.28.1  # client HTTP verso Google e i documenti CIMD dei client OAuth, trasporto ASGI dei test
+httpx==0.28.1  # client HTTP verso Google, WuBook e Fatture in Cloud; trasporto ASGI dei test
+mcp==2.3.0  # server MCP del connettore (app/connettore/): SDK 2.x giovane, versione fissata

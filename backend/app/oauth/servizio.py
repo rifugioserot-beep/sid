@@ -112,6 +112,11 @@ class AccessoClaude:
     risorsa: str
 
 
+def _lista_di_testi(valore: object) -> list[str] | None:
+    """Il valore se è un elenco di testi (come vuole la RFC 7591 per grant_types e response_types), altrimenti None."""
+    return valore if isinstance(valore, list) and all(isinstance(v, str) for v in valore) else None
+
+
 class ServizioOAuth:
     def __init__(self, repo: RepositoryOAuth, *, emittente: str, risorsa: str, orologio: Orologio = adesso):
         self._repo = repo
@@ -154,11 +159,12 @@ class ServizioOAuth:
         if dati.get("token_endpoint_auth_method", "none") != "none":
             raise ErroreOAuth("invalid_client_metadata", "sid registra solo client pubblici "
                                                          "(token_endpoint_auth_method: none).")
-        grant = dati.get("grant_types", ["authorization_code"])
-        if not isinstance(grant, list) or not set(grant) <= _GRANT:
+        grant = _lista_di_testi(dati.get("grant_types") or ["authorization_code"])
+        if grant is None or not set(grant) <= _GRANT:
             raise ErroreOAuth("invalid_client_metadata", "Tipi di concessione ammessi: authorization_code e "
                                                          "refresh_token.")
-        if not set(dati.get("response_types", ["code"]) or []) <= {"code"}:
+        risposte = _lista_di_testi(dati.get("response_types") or ["code"])
+        if risposte is None or not set(risposte) <= {"code"}:
             raise ErroreOAuth("invalid_client_metadata", "Tipo di risposta ammesso: code.")
         nome = str(dati.get("client_name") or "Programma senza nome").strip()[:100] or "Programma senza nome"
         client_id = "sid-" + secrets.token_urlsafe(24)

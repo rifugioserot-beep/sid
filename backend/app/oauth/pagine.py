@@ -32,10 +32,11 @@ def _pagina(titolo: str, corpo: str, *, csp: str, stato: int = 200) -> HTMLRespo
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta name="robots" content="noindex"><title>{escape(titolo)} · sid</title>'
             f"<style>{_STILE}</style></head><body><main>{corpo}</main></body></html>")
-    # same-origin e non no-referrer: con no-referrer il browser manda «Origin: null» col modulo del consenso, e il
-    # controllo CSRF lo rifiutava (collaudo del 03/12/2026). Verso Claude (altro sito) non va comunque nessun Referer
+    # strict-origin: il Referer porta solo l'origine (il token della richiesta «?r=…» non finisce nel Referer della
+    # POST, che Apache scrive nel log) e il modulo del consenso arriva con l'Origin vero. Con no-referrer il browser
+    # manda «Origin: null» e il controllo CSRF lo rifiutava (collaudo del 03/12/2026)
     return HTMLResponse(html, status_code=stato,
-                        headers={"Content-Security-Policy": csp, "Referrer-Policy": "same-origin"})
+                        headers={"Content-Security-Policy": csp, "Referrer-Policy": "strict-origin"})
 
 
 def pagina_consenso(c: Consenso, *, email: str) -> HTMLResponse:
