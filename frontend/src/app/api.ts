@@ -38,6 +38,12 @@ export interface Collegamento {
   ultimo_uso_il: string | null;
 }
 
+export interface StrutturaWuBook {
+  id: string;
+  nome: string;
+  creato_il: string;
+}
+
 /** Il messaggio dell'errore del backend (`messaggio`), oppure il testo di riserva se il server non ha spiegato. */
 export function messaggioErrore(e: unknown, riserva: string): string {
   if (e instanceof HttpErrorResponse && typeof e.error?.messaggio === 'string') {
@@ -55,6 +61,7 @@ export class Api {
   readonly configurazione = signal<Configurazione | null>(null);
   readonly caselle = signal<Casella[]>([]);
   readonly collegamenti = signal<Collegamento[]>([]);
+  readonly strutture = signal<StrutturaWuBook[]>([]);
 
   async carica(): Promise<void> {
     const [sessione, configurazione] = await Promise.all([
@@ -64,8 +71,22 @@ export class Api {
     this.configurazione.set(configurazione);
     this.utente.set(sessione.utente);
     if (sessione.utente) {
-      await Promise.all([this.caricaCaselle(), this.caricaCollegamenti()]);
+      await Promise.all([this.caricaCaselle(), this.caricaCollegamenti(), this.caricaStrutture()]);
     }
+  }
+
+  async caricaStrutture(): Promise<void> {
+    this.strutture.set(await firstValueFrom(this.http.get<StrutturaWuBook[]>('/api/wubook')));
+  }
+
+  async aggiungiStruttura(nome: string, chiave: string): Promise<void> {
+    await firstValueFrom(this.http.post<StrutturaWuBook>('/api/wubook', { nome, chiave }));
+    await this.caricaStrutture();
+  }
+
+  async togliStruttura(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`/api/wubook/${id}`));
+    await this.caricaStrutture();
   }
 
   async caricaCaselle(): Promise<void> {

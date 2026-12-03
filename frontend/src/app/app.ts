@@ -129,6 +129,25 @@ export class App implements OnInit {
     setTimeout(() => this.copiato.set(false), 2000);
   }
 
+  protected nuovaStruttura = { nome: '', chiave: '' };
+
+  protected async aggiungiStruttura(): Promise<void> {
+    await this.esegui(async () => {
+      await this.api.aggiungiStruttura(this.nuovaStruttura.nome, this.nuovaStruttura.chiave);
+      this.nuovaStruttura = { nome: '', chiave: '' };
+      return 'Struttura WuBook collegata: la chiave funziona.';
+    }, 'Non sono riuscito a collegare la struttura.');
+  }
+
+  protected async togliStruttura(id: string, nome: string): Promise<void> {
+    if (confirm(`Togliere la struttura «${nome}» da sid?`)) {
+      await this.esegui(async () => {
+        await this.api.togliStruttura(id);
+        return 'Struttura tolta.';
+      }, 'Non sono riuscito a togliere la struttura.');
+    }
+  }
+
   protected async esci(): Promise<void> {
     await this.esegui(async () => {
       await this.api.esci();

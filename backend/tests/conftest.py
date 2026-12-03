@@ -29,6 +29,7 @@ from app.main import AppSid, crea_app
 from app.sicurezza.csrf import COOKIE_CSRF, HEADER_CSRF
 from tests.finti import AccountGoogle, GoogleFinto, OrologioFinto, Smistatore
 from tests.imap_finto import ImapFinto
+from tests.kapi_finto import KapiFinto
 from tests.mongo_temporaneo import mongod_temporaneo
 
 ORIGINE = "https://sid.restservice.it"
@@ -123,6 +124,7 @@ class Ambiente:
     # Quello che il test apre e va chiuso a fine test (i browser di `accedi`): si chiude prima di svuotare il database
     chiusure: AsyncExitStack
     imap: ImapFinto  # il server IMAP finto dietro il servizio della posta
+    kapi: KapiFinto  # WuBook KAPI finto (host kapi.wubook.net dietro lo Smistatore)
 
     @property
     def servizi(self) -> Servizi:
@@ -178,15 +180,16 @@ async def app_avviata(impostazioni: Impostazioni, orologio: OrologioFinto, *, go
     """App con ciclo di vita completo, Google finto e un client; alla fine svuota il database. Le chiamate esterne
     passano dallo `Smistatore`: nessuna va in rete."""
     google = google if google is not None else GoogleFinto(orologio)
-    imap = ImapFinto()
-    app = crea_app(impostazioni, orologio=orologio, trasporto_esterno=Smistatore(**google.per_host()), imap=imap,
-                   controllo_host=host_di_prova)
+    imap, kapi = ImapFinto(), KapiFinto()
+    esterni = Smistatore(**google.per_host(), **kapi.per_host())
+    app = crea_app(impostazioni, orologio=orologio, trasporto_esterno=esterni, imap=imap, controllo_host=host_di_prova,
+                   attesa_wubook_s=0)
     async with ciclo_di_vita(app):
         db = app.state.servizi.db
         try:
             # Le `chiusure` escono per prime (prima del client e prima di svuotare il database)
             async with client_http(app, **opzioni_trasporto) as http, AsyncExitStack() as chiusure:
-                yield Ambiente(ClientTest(http), app, impostazioni, orologio, google, chiusure, imap)
+                yield Ambiente(ClientTest(http), app, impostazioni, orologio, google, chiusure, imap, kapi)
         finally:
             for nome in await db.list_collection_names():
                 await db[nome].delete_many({})

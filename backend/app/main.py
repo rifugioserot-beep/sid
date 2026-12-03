@@ -30,6 +30,7 @@ from app.account.google import ClienteGoogleOidc
 from app.account.repository import RepositoryTokenMonouso, RepositoryUtenti
 from app.account.rotte import router as rotte_account
 from app.account.servizio import ServizioAccesso
+from app.cache import CacheMemoria
 from app.connettore.server import crea_server_mcp, impostazioni_auth
 from app.database import crea_client, crea_indici
 from app.dipendenze import Servizi
@@ -57,6 +58,10 @@ from app.sicurezza.intestazioni import MiddlewareIntestazioni
 from app.sicurezza.limiti import Limitatore, MiddlewareLimiteCorpo
 from app.sicurezza.sessioni import GestoreSessioni
 from app.sito.rotte import router as rotte_sito
+from app.wubook import repository as repo_wubook
+from app.wubook.repository import RepositoryStruttureWuBook
+from app.wubook.rotte import router as rotte_wubook
+from app.wubook.servizio import ServizioWuBook
 
 log = logging.getLogger("sid")
 
@@ -65,11 +70,12 @@ LIMITE_CORPO_RICHIESTA = 1024 * 1024
 
 # Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
 TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI,
-                    repo_posta.INDICI]
+                    repo_posta.INDICI, repo_wubook.INDICI]
 
 
 def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient, *,
-                       emittente_oauth: str, imap: ClienteImap, controllo_host: ControlloHost) -> Servizi:
+                       emittente_oauth: str, imap: ClienteImap, controllo_host: ControlloHost,
+                       attesa_wubook_s: float = 2.0) -> Servizi:
     cifratura = Cifratura(imp.byte_cifratura, imp.byte_indici, imp.byte_firme)
     gestore_sessioni = GestoreSessioni(db, durata=timedelta(days=imp.durata_sessione_giorni),
                                        inattivita=timedelta(days=imp.inattivita_sessione_giorni), orologio=orologio)
@@ -85,7 +91,10 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
                    limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza,
                    oauth=oauth, emittente_oauth=emittente_oauth,
                    posta=ServizioPosta(RepositoryCaselle(db), RepositoryDownload(db), imap, cifratura,
-                                       origine=imp.origine, orologio=orologio, controllo_host=controllo_host))
+                                       origine=imp.origine, orologio=orologio, controllo_host=controllo_host),
+                   wubook=ServizioWuBook(RepositoryStruttureWuBook(db), cifratura, http,
+                                         CacheMemoria(orologio=orologio), orologio=orologio,
+                                         attesa_riprova_s=attesa_wubook_s))
 
 
 def _del_server_mcp(percorso: str) -> bool:
@@ -115,7 +124,7 @@ class AppSid:
 def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = adesso,
              trasporto_esterno: httpx.AsyncBaseTransport | None = None,
              ascoltatori_mongo: Sequence[CommandListener] = (), imap: ClienteImap | None = None,
-             controllo_host: ControlloHost = host_pubblico) -> AppSid:
+             controllo_host: ControlloHost = host_pubblico, attesa_wubook_s: float = 2.0) -> AppSid:
     """`trasporto_esterno`: trasporto delle chiamate ai servizi esterni (Google). None = la rete vera; i test passano
     lo `Smistatore` dei finti. `ascoltatori_mongo`: CommandListener di PyMongo (solo i test). `imap` e
     `controllo_host`: il client IMAP e il controllo degli indirizzi dei server (i test passano il finto e un
@@ -141,7 +150,8 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
             async with httpx.AsyncClient(transport=trasporto_esterno, timeout=10,
                                          headers={"User-Agent": "sid-backend"}) as http:
                 app.state.servizi = costruisci_servizi(db, imp, orologio, http, emittente_oauth=emittente_oauth,
-                                                       imap=imap, controllo_host=controllo_host)
+                                                       imap=imap, controllo_host=controllo_host,
+                                                       attesa_wubook_s=attesa_wubook_s)
                 # Il gestore delle sessioni MCP: un'app montata non riceve il ciclo di vita, lo apre l'app ospite
                 async with server_mcp.session_manager.run():
                     log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
@@ -171,6 +181,7 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.include_router(rotte_collegamenti)
     app.include_router(rotte_caselle)
     app.include_router(rotte_allegati)
+    app.include_router(rotte_wubook)
 
     # Il server MCP: legge i servizi costruiti nel ciclo di vita; accetta solo il nome del sito come Host e come
     # Origin (protezione dal DNS rebinding dell'SDK)

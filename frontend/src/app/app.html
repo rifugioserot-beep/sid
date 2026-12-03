@@ -76,6 +76,27 @@
     </section>
 
     <section class="scheda">
+      <h2>Strutture WuBook</h2>
+      <p class="nota">Per le domande su camere libere, prezzi e prenotazioni. La chiave API la trovi in Zak.</p>
+      @for (s of api.strutture(); track s.id) {
+        <div class="riga">
+          <div><strong>{{ s.nome }}</strong>
+            <div class="nota">collegata il {{ s.creato_il | date: 'd/M/yyyy HH:mm' }}</div></div>
+          <button class="piccolo" [disabled]="occupato()" (click)="togliStruttura(s.id, s.nome)">Togli</button>
+        </div>
+      } @empty {
+        <p class="nota">Nessuna struttura collegata.</p>
+      }
+      <form class="modulo" (ngSubmit)="aggiungiStruttura()">
+        <label>Nome della struttura <input [(ngModel)]="nuovaStruttura.nome" name="nome_struttura" required
+          maxlength="60" placeholder="es. Rifugio Serot"></label>
+        <label>Chiave API di WuBook <input [(ngModel)]="nuovaStruttura.chiave" name="chiave_wubook" type="password"
+          required autocomplete="off"></label>
+        <button class="pulsante principale" type="submit" [disabled]="occupato()">Prova e collega</button>
+      </form>
+    </section>
+
+    <section class="scheda">
       <h2>Collegamenti a Claude</h2>
       @for (c of api.collegamenti(); track c.id) {
         <div class="riga">

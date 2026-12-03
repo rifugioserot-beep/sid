@@ -24,6 +24,7 @@ from app.registro.servizio import RegistroSicurezza
 from app.sicurezza.cifratura import Cifratura
 from app.sicurezza.limiti import Limitatore
 from app.sicurezza.sessioni import COOKIE_SESSIONE, GestoreSessioni
+from app.wubook.servizio import ServizioWuBook
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Servizi:
     # che coincidano carattere per carattere)
     emittente_oauth: str
     posta: ServizioPosta  # caselle collegate e operazioni sulla posta (gestionale e strumenti MCP)
+    wubook: ServizioWuBook  # strutture WuBook dell'utente, camere libere e prezzi, prenotazioni
 
 
 def servizi(request: Request) -> Servizi:
