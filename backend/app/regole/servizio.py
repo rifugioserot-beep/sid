@@ -1,8 +1,10 @@
 """Le regole sulla posta: l'utente le detta a Claude (frase originale + condizioni + azione), sid le applica da solo
 alla posta NUOVA della casella in arrivo, ogni 2 minuti (`compiti.py`), e scrive ogni azione nel registro.
 
-- Alla prima regola di una casella si fissa il punto di partenza all'UID più alto: le mail già arrivate non si
-  toccano (per vederle c'è `prova`, che non cambia nulla).
+- Quando una casella passa da nessuna regola attiva ad almeno una (regola nuova o riattivata) il punto di partenza va
+  all'UID più alto: le mail già arrivate non si toccano (per vederle c'è `prova`, che non cambia nulla). Se in quel
+  momento la casella non risponde, il punto si azzera e lo fissa il primo giro che la raggiunge.
+- Se il server rinumera i messaggi (UIDVALIDITY cambiato, RFC 3501) si riparte dall'ultimo messaggio.
 - Per una mail le regole si provano nell'ordine in cui sono state create; dopo un'azione che toglie la mail dalla
   posta in arrivo (cestino, sposta) le altre non servono più.
 - Nel registro mittente e oggetto sono cifrati (legati all'utente): una copia del database non li mostra.
@@ -15,11 +17,12 @@ from datetime import timedelta
 from bson import ObjectId
 from bson.errors import InvalidId
 
+from app.log_errori import registra_errore
 from app.orologio import Orologio, adesso
 from app.posta.imap import ClienteImap, Criteri, ErroreImap
 from app.posta.messaggi import leggi_messaggio
 from app.posta.servizio import ErrorePosta, ServizioPosta
-from app.regole.motore import AZIONI_CHE_TOLGONO, CONDIZIONI, corrisponde, errore_regola, serve_testo
+from app.regole.motore import AZIONI_CHE_TOLGONO, CONDIZIONI, corrisponde, errore_regola, serve_testo, vale_senza_testo
 from app.regole.repository import RepositoryRegole
 from app.sicurezza.cifratura import Cifratura
 
@@ -62,11 +65,20 @@ class ServizioRegole:
                 "ultima_il": d.get("ultima_il")}
 
     async def _punto_di_partenza(self, doc: dict) -> None:
-        try:
-            uid = await self._imap.uid_massimo(self._posta.connessione(doc), cartella=CARTELLA)
-        except ErroreImap as e:
-            raise ErroreRegole(str(e)) from e
-        await self._posta.imposta_ultimo_uid(doc, uid)
+        punto = await self._imap.punto(self._posta.connessione(doc), cartella=CARTELLA)
+        await self._posta.imposta_partenza(doc, punto.uid, punto.uidvalidity)
+
+    async def _riparti(self, utente_id: ObjectId, caselle: list[dict], *, esclusa: ObjectId | None = None) -> None:
+        """Il punto di partenza delle caselle che non hanno altre regole attive va all'ultimo messaggio: la posta
+        arrivata mentre nessuna regola era attiva non si tocca. Se la casella non risponde lo fissa il giro."""
+        attive = [r for r in await self._repo.di(utente_id) if r["attiva"] and r["_id"] != esclusa]
+        for doc in caselle:
+            if doc.get("ultimo_uid") is not None and any(r.get("casella_id") in (None, doc["_id"]) for r in attive):
+                continue
+            try:
+                await self._punto_di_partenza(doc)
+            except ErroreImap:
+                await self._posta.imposta_partenza(doc, None, None)
 
     async def aggiungi(self, utente_id: ObjectId, *, frase: str, condizioni: dict, azione: str, cartella: str = "",
                        casella_id: str = "") -> dict:
@@ -81,9 +93,7 @@ class ServizioRegole:
             raise ErroreRegole(str(e)) from e
         if not caselle:
             raise ErroreRegole("Non hai ancora collegato caselle di posta: aggiungile nel gestionale di sid.")
-        for doc in caselle:
-            if doc.get("ultimo_uid") is None:
-                await self._punto_di_partenza(doc)
+        await self._riparti(utente_id, caselle)
         doc = {"_id": ObjectId(), "utente_id": utente_id, "frase": frase.strip()[:500], "condizioni": condizioni,
                "azione": azione, "cartella": cartella.strip(), "casella_id": caselle[0]["_id"] if casella_id else None,
                "attiva": True, "creato_il": self._ora(), "applicazioni": 0}
@@ -95,7 +105,14 @@ class ServizioRegole:
 
     async def imposta_attiva(self, utente_id: ObjectId, regola_id: str, attiva: bool) -> bool:
         oid = _oid(regola_id)
-        return oid is not None and await self._repo.imposta_attiva(utente_id, oid, attiva)
+        regola = next((r for r in await self._repo.di(utente_id) if r["_id"] == oid), None)
+        if regola is None:
+            return False
+        if attiva and not regola["attiva"]:
+            caselle = await self._posta.caselle_doc(utente_id)
+            await self._riparti(utente_id, [d for d in caselle if regola.get("casella_id") in (None, d["_id"])],
+                                esclusa=oid)
+        return await self._repo.imposta_attiva(utente_id, oid, attiva)
 
     async def elimina(self, utente_id: ObjectId, regola_id: str) -> bool:
         oid = _oid(regola_id)
@@ -153,23 +170,34 @@ class ServizioRegole:
                         await self._punto_di_partenza(doc)
                         continue
                     fatte += await self._giro_casella(doc, sue)
-                except (ErroreImap, ErroreRegole) as e:
-                    log.warning("Regole: casella %s saltata in questo giro (%s)", doc["_id"], type(e).__name__)
+                except ErroreImap as e:  # casella giù o password cambiata: riprova al giro dopo
+                    log.warning("Regole: casella %s non raggiungibile in questo giro (%s)", doc["_id"],
+                                type(e).__name__)
+                except Exception as e:  # un guasto su una casella non ferma le regole delle altre
+                    registra_errore(log, logging.ERROR, "Regole: giro della casella %s non riuscito", doc["_id"],
+                                    errore=e)
         return fatte
 
     async def _giro_casella(self, doc: dict, regole: list[dict]) -> int:
         conn = self._posta.connessione(doc)
-        nuove = sorted(await self._imap.nuove(conn, cartella=CARTELLA, dopo_uid=doc["ultimo_uid"],
-                                              limite=MASSIMO_PER_GIRO), key=lambda m: int(m.uid))
+        nuove = await self._imap.nuove(conn, cartella=CARTELLA, dopo_uid=doc["ultimo_uid"], limite=MASSIMO_PER_GIRO)
+        if nuove.uidvalidity != doc.get("uidvalidity"):
+            # Il server ha rinumerato i messaggi: gli UID salvati non valgono più, si riparte dall'ultimo
+            await self._punto_di_partenza(doc)
+            return 0
         fatte, massimo = 0, doc["ultimo_uid"]
-        for m in nuove:
+        for m in sorted(nuove.messaggi, key=lambda m: int(m.uid)):
             testo: str | None = None
             for r in regole:
-                if serve_testo(r["condizioni"]) and testo is None:
-                    grezzo = await self._imap.scarica(conn, cartella=CARTELLA, uid=m.uid)
-                    testo = leggi_messaggio(grezzo).testo if grezzo else ""
-                if not corrisponde(r["condizioni"], da=m.da, oggetto=m.oggetto, testo=testo):
+                # Prima mittente, dominio e oggetto: il messaggio si scarica solo se serve davvero il testo
+                if not vale_senza_testo(r["condizioni"], da=m.da, oggetto=m.oggetto):
                     continue
+                if serve_testo(r["condizioni"]):
+                    if testo is None:
+                        grezzo = await self._imap.scarica(conn, cartella=CARTELLA, uid=m.uid)
+                        testo = leggi_messaggio(grezzo).testo if grezzo else ""
+                    if not corrisponde(r["condizioni"], da=m.da, oggetto=m.oggetto, testo=testo):
+                        continue
                 ora = self._ora()
                 voce = {"utente_id": doc["utente_id"], "regola_id": r["_id"], "casella_id": doc["_id"], "uid": m.uid,
                         "da": self._cifra(doc["utente_id"], m.da), "oggetto": self._cifra(doc["utente_id"], m.oggetto),
@@ -187,5 +215,5 @@ class ServizioRegole:
                     break
             massimo = max(massimo, int(m.uid))
         if massimo != doc["ultimo_uid"]:
-            await self._posta.imposta_ultimo_uid(doc, massimo)
+            await self._posta.imposta_partenza(doc, massimo, nuove.uidvalidity)
         return fatte

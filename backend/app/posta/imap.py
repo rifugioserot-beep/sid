@@ -1,15 +1,16 @@
 """Client IMAP di sid: la libreria standard (`imaplib`) in un thread, una connessione per operazione.
 
-Per la F1 bastano operazioni brevi (provare la casella, cercare, scaricare un messaggio, salvare una bozza): ogni
-chiamata apre la connessione TLS, entra, fa il suo lavoro e chiude. La posta in arrivo in tempo reale (IDLE) arriva
-nella F4, partendo dal client di RS (`email_ai/imap_client.py`). Le cartelle si aprono in sola lettura (EXAMINE) e il
-corpo si legge con BODY.PEEK: sid non segna mai una mail come letta.
+Solo operazioni brevi: ogni chiamata apre la connessione TLS, entra, fa il suo lavoro e chiude (anche il giro delle
+regole, ogni 2 minuti, legge così la posta nuova). Per leggere le cartelle si aprono in sola lettura (EXAMINE) e il
+corpo si legge con BODY.PEEK: sid non segna mai una mail come letta, se non lo chiede un'azione («letto»).
+I nomi delle cartelle viaggiano in «UTF-7 modificato» (RFC 3501): «Società» sul server è «Societ&AOA-».
 
 `ClienteImap` è l'interfaccia che il servizio usa: i test le danno un finto in memoria (`tests/imap_finto.py`).
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import imaplib
 import re
@@ -67,6 +68,18 @@ class Intestazione:
     oggetto: str
 
 
+@dataclass(frozen=True)
+class PostaNuova:
+    uidvalidity: int  # cambia se il server rinumera i messaggi (RFC 3501): gli UID salvati non valgono più
+    messaggi: list[Intestazione]
+
+
+@dataclass(frozen=True)
+class PuntoImap:
+    uidvalidity: int
+    uid: int  # l'UID più alto della cartella, 0 se è vuota
+
+
 class ClienteImap(Protocol):
     async def prova(self, c: Connessione) -> ProvaImap: ...
 
@@ -76,9 +89,9 @@ class ClienteImap(Protocol):
 
     async def salva_bozza(self, c: Connessione, *, cartella: str, messaggio: bytes) -> None: ...
 
-    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]: ...
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> PostaNuova: ...
 
-    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int: ...
+    async def punto(self, c: Connessione, *, cartella: str) -> PuntoImap: ...
 
     async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str: ...
 
@@ -106,10 +119,47 @@ def data_imap(giorno: date) -> str:
     return f"{giorno.day:02d}-{_MESI[giorno.month - 1]}-{giorno.year}"
 
 
+def _mutf7(nome: str) -> str:
+    """Il nome in UTF-7 modificato (RFC 3501, 5.1.3): i caratteri fuori dall'ASCII stampabile vanno in UTF-16 e
+    base64 (con «,» al posto di «/»), tra «&» e «-»; la «&» stessa diventa «&-»."""
+    parti: list[str] = []
+    altri: list[str] = []
+
+    def chiudi() -> None:
+        if altri:
+            b64 = base64.b64encode("".join(altri).encode("utf-16-be")).decode("ascii").rstrip("=")
+            parti.append("&" + b64.replace("/", ",") + "-")
+            altri.clear()
+
+    for carattere in nome:
+        if " " <= carattere <= "~":
+            chiudi()
+            parti.append("&-" if carattere == "&" else carattere)
+        else:
+            altri.append(carattere)
+    chiudi()
+    return "".join(parti)
+
+
+_PEZZO_MUTF7 = re.compile(r"&([A-Za-z0-9+,]*)-")
+
+
+def _da_mutf7(nome: str) -> str:
+    def decodifica(pezzo: re.Match[str]) -> str:
+        if not pezzo[1]:
+            return "&"
+        b64 = pezzo[1].replace(",", "/")
+        try:
+            return base64.b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-16-be")
+        except (ValueError, UnicodeDecodeError):
+            return pezzo[0]  # non era UTF-7 modificato: resta com'è
+    return _PEZZO_MUTF7.sub(decodifica, nome)
+
+
 def cartella_imap(nome: str) -> str:
-    """Il nome della cartella come argomento IMAP: tra virgolette, con «\\» e «"» protetti (Gmail ha spazi e
-    parentesi quadre, es. «[Gmail]/Posta inviata»)."""
-    return '"' + nome.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """Il nome della cartella come argomento IMAP: in UTF-7 modificato, tra virgolette, con «\\» e «"» protetti
+    (Gmail ha spazi e parentesi quadre, es. «[Gmail]/Posta inviata»)."""
+    return '"' + _mutf7(nome).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _senza_virgolette(nome: bytes) -> str:
@@ -127,12 +177,12 @@ def leggi_list(righe: list) -> list[tuple[frozenset[str], str]]:
             trovata = _RIGA_LIST.match(re.sub(rb"\{\d+\}$", b"x", riga[0].rstrip()))
             if trovata:
                 attributi = frozenset(trovata["attributi"].decode("ascii", "replace").lower().split())
-                cartelle.append((attributi, _senza_virgolette(riga[1])))
+                cartelle.append((attributi, _da_mutf7(_senza_virgolette(riga[1]))))
         elif isinstance(riga, bytes):
             trovata = _RIGA_LIST.match(riga)
             if trovata:
                 attributi = frozenset(trovata["attributi"].decode("ascii", "replace").lower().split())
-                cartelle.append((attributi, _senza_virgolette(trovata["nome"])))
+                cartelle.append((attributi, _da_mutf7(_senza_virgolette(trovata["nome"]))))
     return cartelle
 
 
@@ -211,11 +261,11 @@ class ImapReale:
     async def salva_bozza(self, c: Connessione, *, cartella: str, messaggio: bytes) -> None:
         await asyncio.to_thread(self._salva_bozza, c, cartella, messaggio)
 
-    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> PostaNuova:
         return await asyncio.to_thread(self._nuove, c, cartella, dopo_uid, limite)
 
-    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int:
-        return await asyncio.to_thread(self._uid_massimo, c, cartella)
+    async def punto(self, c: Connessione, *, cartella: str) -> PuntoImap:
+        return await asyncio.to_thread(self._punto, c, cartella)
 
     async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str:
         return await asyncio.to_thread(self._azione, c, cartella, uid, tipo, destinazione)
@@ -248,6 +298,23 @@ class ImapReale:
         stato, _ = conn.select(cartella_imap(cartella), readonly=True)
         if stato != "OK":
             raise ErroreImap(f"La cartella «{cartella}» non esiste in questa casella.")
+
+    @staticmethod
+    def _uidvalidity(conn: imaplib.IMAP4_SSL) -> int:
+        """L'UIDVALIDITY dell'ultima SELECT/EXAMINE (0 se il server non l'ha mandato)."""
+        _, dati = conn.response("UIDVALIDITY")
+        try:
+            return int(dati[-1])
+        except (TypeError, ValueError, IndexError):
+            return 0
+
+    @staticmethod
+    def _capacita(conn: imaplib.IMAP4_SSL) -> frozenset[str]:
+        """Le capacità DOPO l'accesso: imaplib tiene quelle di prima, e Gmail annuncia MOVE e UIDPLUS solo dopo."""
+        stato, dati = conn.capability()
+        if stato == "OK" and dati and isinstance(dati[-1], bytes):
+            return frozenset(dati[-1].decode("ascii", "replace").upper().split())
+        return frozenset(str(x).upper() for x in conn.capabilities)
 
     def _prova(self, c: Connessione) -> ProvaImap:
         conn = self._apri(c)
@@ -301,32 +368,37 @@ class ImapReale:
         finally:
             self._chiudi(conn)
 
-    def _nuove(self, c: Connessione, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+    def _nuove(self, c: Connessione, cartella: str, dopo_uid: int, limite: int) -> PostaNuova:
         conn = self._apri(c)
         try:
             self._esamina(conn, cartella)
+            uidvalidity = self._uidvalidity(conn)
             stato, dati = conn.uid("SEARCH", f"UID {dopo_uid + 1}:*")
             if stato != "OK":
                 raise ErroreImap("La casella non ha accettato la ricerca della posta nuova.")
             # «n:*» restituisce sempre l'ultimo messaggio anche se ha UID più basso: si filtra qui
-            uids = [u for u in (dati[0] or b"").split() if int(u) > dopo_uid][:limite]
+            uids = sorted(int(u) for u in (dati[0] or b"").split() if int(u) > dopo_uid)[:limite]
             if not uids:
-                return []
-            stato, dati = conn.uid("FETCH", b",".join(uids).decode(),
+                return PostaNuova(uidvalidity, [])
+            stato, dati = conn.uid("FETCH", ",".join(map(str, uids)),
                                    "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-            return leggi_intestazioni(dati) if stato == "OK" else []
+            if stato != "OK":
+                raise ErroreImap("La casella non ha restituito le intestazioni della posta nuova.")
+            return PostaNuova(uidvalidity, leggi_intestazioni(dati))
         except (OSError, imaplib.IMAP4.error) as e:
             raise ErroreImap("La lettura della posta nuova non è riuscita: riprova tra poco.") from e
         finally:
             self._chiudi(conn)
 
-    def _uid_massimo(self, c: Connessione, cartella: str) -> int:
+    def _punto(self, c: Connessione, cartella: str) -> PuntoImap:
         conn = self._apri(c)
         try:
             self._esamina(conn, cartella)
+            uidvalidity = self._uidvalidity(conn)
             stato, dati = conn.uid("SEARCH", "ALL")
-            uids = (dati[0] or b"").split() if stato == "OK" else []
-            return max((int(u) for u in uids), default=0)
+            if stato != "OK":
+                raise ErroreImap("La casella non ha accettato la ricerca dell'ultimo messaggio.")
+            return PuntoImap(uidvalidity, max((int(u) for u in (dati[0] or b"").split()), default=0))
         except (OSError, imaplib.IMAP4.error) as e:
             raise ErroreImap("La casella non ha risposto: riprova tra poco.") from e
         finally:
@@ -360,17 +432,16 @@ class ImapReale:
                 if conn.uid("COPY", uid, cartella_imap(destinazione))[0] != "OK":
                     raise ErroreImap(f"La casella non ha accettato la copia in «{destinazione}».")
                 return destinazione
-            capacita = {str(x).upper() for x in conn.capabilities}
+            capacita = self._capacita(conn)
             if "MOVE" in capacita and conn.uid("MOVE", uid, cartella_imap(destinazione))[0] == "OK":
                 return destinazione
             if conn.uid("COPY", uid, cartella_imap(destinazione))[0] != "OK":
                 raise ErroreImap(f"La casella non ha accettato lo spostamento in «{destinazione}».")
             conn.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
-            # Con UIDPLUS si cancella solo questo messaggio; senza, EXPUNGE toglie i \Deleted della cartella
+            # Si toglie solo questo messaggio (UID EXPUNGE, RFC 4315). Senza UIDPLUS resta segnato come cancellato:
+            # un EXPUNGE di tutta la cartella toglierebbe per sempre anche quelli che l'utente ha solo segnato
             if "UIDPLUS" in capacita:
                 conn.uid("EXPUNGE", uid)
-            else:
-                conn.expunge()
             return destinazione
         except (OSError, imaplib.IMAP4.error) as e:
             raise ErroreImap("L'azione sul messaggio non è riuscita: riprova tra poco.") from e

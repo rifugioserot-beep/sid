@@ -113,3 +113,60 @@ async def test_posta_cestina_e_regola_senza_condizioni(ambiente: Ambiente) -> No
     errore = (await claude.richiesta("tools/call", {"name": "regola_aggiungi", "arguments": {
         "frase": "cancella tutto", "azione": "cestino"}}))["result"]
     assert errore["isError"] is True and "almeno una condizione" in errore["content"][0]["text"]
+
+
+async def test_riattivata_non_tocca_la_posta_arrivata_mentre_era_sospesa(ambiente: Ambiente) -> None:
+    _, _, claude = await preparato(ambiente)
+    regola = await claude.chiama("regola_aggiungi", {"frase": "cestina le newsletter", "azione": "cestino",
+                                                     "oggetto": "newsletter"})
+    await claude.chiama("regola_sospendi", {"id": regola["id"], "attiva": False})
+    durante = consegna(ambiente, "Negozio <info@negozio.example>", "La newsletter di dicembre")
+    await claude.chiama("regola_sospendi", {"id": regola["id"], "attiva": True})
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 0
+    assert ambiente.imap.messaggio_in(HOST, CASELLA["utente"], "INBOX", durante) is not None
+    dopo = consegna(ambiente, "Negozio <info@negozio.example>", "La newsletter di gennaio")
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 1
+    assert ambiente.imap.messaggio_in(HOST, CASELLA["utente"], "INBOX", dopo) is None
+
+
+async def test_server_che_rinumera_i_messaggi_fa_ripartire_dall_ultimo(ambiente: Ambiente) -> None:
+    _, _, claude = await preparato(ambiente)
+    for i in range(3):
+        consegna(ambiente, "Amico <amico@example.com>", f"Cena {i}")
+    await claude.chiama("regola_aggiungi", {"frase": "segna lette le mail di WuBook", "azione": "letto",
+                                            "dominio": "wubook.net"})
+    consegna(ambiente, "WuBook <noreply@wubook.net>", "Prima della migrazione")
+    ambiente.imap.rinumera(HOST, CASELLA["utente"])  # UID da 1 e UIDVALIDITY nuovo: quella mail ora ha UID 4
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 0  # si riparte dall'ultimo, senza toccare nulla
+    uid = consegna(ambiente, "WuBook <noreply@wubook.net>", "Dopo la migrazione")
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 1
+    assert ambiente.imap.messaggio_in(HOST, CASELLA["utente"], "INBOX", uid).letto is True
+
+
+async def test_il_testo_si_scarica_solo_se_mittente_e_oggetto_valgono(ambiente: Ambiente) -> None:
+    _, _, claude = await preparato(ambiente)
+    await claude.chiama("regola_aggiungi", {"frase": "metti in Fatture le fatture del fornitore",
+                                            "azione": "sposta", "cartella": "Fatture",
+                                            "mittente": "fornitore", "testo": "fattura"})
+    consegna(ambiente, "Amico <amico@example.com>", "Ciao", testo="ti mando la fattura")
+    consegna(ambiente, "Fornitore <ordini@fornitore.example>", "Ordine", testo="solo un ordine")
+    uid = consegna(ambiente, "Fornitore <ordini@fornitore.example>", "Documento", testo="in allegato la fattura")
+    ambiente.imap.operazioni.clear()
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 1
+    assert ambiente.imap.operazioni.count("scarica") == 2  # non la mail dell'amico
+    assert ambiente.imap.messaggio_in(HOST, CASELLA["utente"], "INBOX", uid) is None
+    assert len(ambiente.imap.messaggi(HOST, CASELLA["utente"], "Fatture")) == 1
+
+
+async def test_casella_giu_quando_nasce_la_regola(ambiente: Ambiente) -> None:
+    _, _, claude = await preparato(ambiente)
+    consegna(ambiente, "WuBook <noreply@wubook.net>", "Vecchia")
+    ambiente.imap.cambia_password(HOST, CASELLA["utente"], "cambiata")
+    regola = await claude.chiama("regola_aggiungi", {"frase": "x", "azione": "cestino", "dominio": "wubook.net"})
+    assert regola["attiva"] is True  # la regola nasce lo stesso: il punto di partenza lo fissa il giro
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 0  # casella ancora giù: nessun errore che si propaga
+    ambiente.imap.cambia_password(HOST, CASELLA["utente"], CASELLA["password"])
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 0  # fissa la partenza, la vecchia non si tocca
+    consegna(ambiente, "WuBook <noreply@wubook.net>", "Nuova")
+    assert await ambiente.servizi.regole.ciclo_una_volta() == 1
+    assert len(ambiente.imap.messaggi(HOST, CASELLA["utente"], "INBOX")) == 1

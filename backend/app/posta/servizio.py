@@ -116,8 +116,9 @@ class ServizioPosta:
     def connessione(self, doc: dict) -> Connessione:
         return self._connessione(doc)
 
-    async def imposta_ultimo_uid(self, doc: dict, uid: int) -> None:
-        await self._caselle.aggiorna(doc["utente_id"], doc["_id"], {"ultimo_uid": uid})
+    async def imposta_partenza(self, doc: dict, uid: int | None, uidvalidity: int | None) -> None:
+        """Fin dove il giro delle regole ha già guardato la posta in arrivo (None = da fissare al prossimo giro)."""
+        await self._caselle.aggiorna(doc["utente_id"], doc["_id"], {"ultimo_uid": uid, "uidvalidity": uidvalidity})
 
     async def azione(self, utente_id: ObjectId, casella_id: str, uid: str, tipo: str, *, destinazione: str = "",
                      cartella: str = CARTELLA_PREDEFINITA) -> dict:

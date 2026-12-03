@@ -20,19 +20,31 @@ def dominio_di(mittente: str) -> str:
     return parseaddr(mittente or "")[1].rpartition("@")[2].casefold()
 
 
-def corrisponde(condizioni: dict, *, da: str, oggetto: str, testo: str | None = None) -> bool:
-    attive = {k: piano(str(condizioni.get(k) or "")) for k in CONDIZIONI if condizioni.get(k)}
-    if not attive:
-        return False
+def _attive(condizioni: dict) -> dict[str, str]:
+    return {k: piano(str(condizioni.get(k) or "")) for k in CONDIZIONI if piano(str(condizioni.get(k) or ""))}
+
+
+def _intestazioni_valgono(attive: dict[str, str], da: str, oggetto: str) -> bool:
     if "mittente" in attive and attive["mittente"] not in piano(da):
         return False
     if "dominio" in attive:
         voluto, vero = attive["dominio"].lstrip("@"), dominio_di(da)
         if not (vero == voluto or vero.endswith("." + voluto)):
             return False
-    if "oggetto" in attive and attive["oggetto"] not in piano(oggetto):
+    return not ("oggetto" in attive and attive["oggetto"] not in piano(oggetto))
+
+
+def vale_senza_testo(condizioni: dict, *, da: str, oggetto: str) -> bool:
+    """Le condizioni su mittente, dominio e oggetto valgono (il testo si guarda dopo, solo se serve)."""
+    attive = _attive(condizioni)
+    return bool(attive) and _intestazioni_valgono(attive, da, oggetto)
+
+
+def corrisponde(condizioni: dict, *, da: str, oggetto: str, testo: str | None = None) -> bool:
+    attive = _attive(condizioni)
+    if not attive or not _intestazioni_valgono(attive, da, oggetto):
         return False
-    return not ("testo" in attive and (testo is None or attive["testo"] not in piano(testo)))
+    return "testo" not in attive or (testo is not None and attive["testo"] in piano(testo))
 
 
 def serve_testo(condizioni: dict) -> bool:

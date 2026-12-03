@@ -10,7 +10,7 @@ from email.message import EmailMessage
 from email.policy import default as POLITICA
 from email.utils import format_datetime, parsedate_to_datetime
 
-from app.posta.imap import Connessione, Criteri, ErroreImap, Intestazione, ProvaImap
+from app.posta.imap import Connessione, Criteri, ErroreImap, Intestazione, PostaNuova, ProvaImap, PuntoImap
 
 
 @dataclass
@@ -26,6 +26,7 @@ class _Account:
     bozze: str | None
     cartelle: dict[str, dict[int, _Messaggio]] = field(default_factory=dict)
     prossimo_uid: int = 1
+    uidvalidity: int = 1
 
 
 def messaggio(*, da: str, a: str, oggetto: str, testo: str = "", html: str = "", data: datetime,
@@ -64,6 +65,9 @@ class ImapFinto:
         account.prossimo_uid += 1
         account.cartelle.setdefault(cartella, {})[uid] = _Messaggio(grezzo, letto)
         return str(uid)
+
+    def cambia_password(self, host: str, utente: str, password: str) -> None:
+        self._account[(host, utente)].password = password
 
     def messaggi(self, host: str, utente: str, cartella: str) -> list[bytes]:
         return [m.grezzo for m in self._account[(host, utente)].cartelle.get(cartella, {}).values()]
@@ -111,18 +115,28 @@ class ImapFinto:
     def messaggio_in(self, host: str, utente: str, cartella: str, uid: str) -> _Messaggio | None:
         return self._account[(host, utente)].cartelle.get(cartella, {}).get(int(uid))
 
-    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> list[Intestazione]:
+    def rinumera(self, host: str, utente: str) -> None:
+        """Il server rinumera i messaggi (come dopo una migrazione): UID nuovi da 1 e UIDVALIDITY diverso."""
+        account = self._account[(host, utente)]
+        account.uidvalidity += 1
+        for nome, messaggi in account.cartelle.items():
+            account.cartelle[nome] = {i: m for i, m in enumerate(messaggi.values(), start=1)}
+        account.prossimo_uid = max((len(m) for m in account.cartelle.values()), default=0) + 1
+
+    async def nuove(self, c: Connessione, *, cartella: str, dopo_uid: int, limite: int) -> PostaNuova:
         self.operazioni.append("nuove")
-        messaggi = self._cartella(self._entra(c), cartella)
+        account = self._entra(c)
+        messaggi = self._cartella(account, cartella)
         risultato = []
         for uid in sorted(u for u in messaggi if u > dopo_uid)[:limite]:
             msg = message_from_bytes(messaggi[uid].grezzo, policy=POLITICA)
             risultato.append(Intestazione(uid=str(uid), data=parsedate_to_datetime(str(msg["Date"])),
                                           da=str(msg["From"]), oggetto=str(msg["Subject"])))
-        return risultato
+        return PostaNuova(account.uidvalidity, risultato)
 
-    async def uid_massimo(self, c: Connessione, *, cartella: str) -> int:
-        return max(self._cartella(self._entra(c), cartella), default=0)
+    async def punto(self, c: Connessione, *, cartella: str) -> PuntoImap:
+        account = self._entra(c)
+        return PuntoImap(account.uidvalidity, max(self._cartella(account, cartella), default=0))
 
     async def azione(self, c: Connessione, *, cartella: str, uid: str, tipo: str, destinazione: str = "") -> str:
         self.operazioni.append(f"azione:{tipo}")
