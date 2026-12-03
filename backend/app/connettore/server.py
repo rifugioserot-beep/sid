@@ -73,4 +73,7 @@ def crea_server_mcp(imp: Impostazioni, servizi: Callable[[], Servizi]) -> MCPSer
             raise ToolError("Account di sid non attivo: ricollega sid da Claude.")
         return {"nome": p.nome, "email": p.email}
 
+    # Importato qui: gli strumenti della posta usano `LETTURA` e `utente_del_token` di questo modulo
+    from app.connettore.strumenti_posta import registra_strumenti_posta
+    registra_strumenti_posta(mcp, servizi)
     return mcp

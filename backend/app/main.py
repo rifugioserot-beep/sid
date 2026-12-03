@@ -42,6 +42,12 @@ from app.oauth.rotte import router_collegamenti as rotte_collegamenti
 from app.oauth.rotte import router_metadati as rotte_metadati_oauth
 from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio, adesso
+from app.posta import repository as repo_posta
+from app.posta.imap import ClienteImap, ImapReale
+from app.posta.repository import RepositoryCaselle, RepositoryDownload
+from app.posta.rotte import router as rotte_caselle
+from app.posta.rotte import router_allegati as rotte_allegati
+from app.posta.servizio import ControlloHost, ServizioPosta, host_pubblico
 from app.registro import servizio as registro
 from app.registro.servizio import RegistroSicurezza
 from app.sicurezza import limiti, sessioni
@@ -58,11 +64,12 @@ log = logging.getLogger("sid")
 LIMITE_CORPO_RICHIESTA = 1024 * 1024
 
 # Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
-TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI]
+TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI,
+                    repo_posta.INDICI]
 
 
 def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient, *,
-                       emittente_oauth: str) -> Servizi:
+                       emittente_oauth: str, imap: ClienteImap, controllo_host: ControlloHost) -> Servizi:
     cifratura = Cifratura(imp.byte_cifratura, imp.byte_indici, imp.byte_firme)
     gestore_sessioni = GestoreSessioni(db, durata=timedelta(days=imp.durata_sessione_giorni),
                                        inattivita=timedelta(days=imp.inattivita_sessione_giorni), orologio=orologio)
@@ -76,7 +83,9 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
     oauth = ServizioOAuth(RepositoryOAuth(db), emittente=imp.origine, risorsa=imp.url_mcp, orologio=orologio)
     return Servizi(impostazioni=imp, db=db, orologio=orologio, cifratura=cifratura, sessioni=gestore_sessioni,
                    limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza,
-                   oauth=oauth, emittente_oauth=emittente_oauth)
+                   oauth=oauth, emittente_oauth=emittente_oauth,
+                   posta=ServizioPosta(RepositoryCaselle(db), RepositoryDownload(db), imap, cifratura,
+                                       origine=imp.origine, orologio=orologio, controllo_host=controllo_host))
 
 
 def _del_server_mcp(percorso: str) -> bool:
@@ -105,9 +114,13 @@ class AppSid:
 
 def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = adesso,
              trasporto_esterno: httpx.AsyncBaseTransport | None = None,
-             ascoltatori_mongo: Sequence[CommandListener] = ()) -> AppSid:
+             ascoltatori_mongo: Sequence[CommandListener] = (), imap: ClienteImap | None = None,
+             controllo_host: ControlloHost = host_pubblico) -> AppSid:
     """`trasporto_esterno`: trasporto delle chiamate ai servizi esterni (Google). None = la rete vera; i test passano
-    lo `Smistatore` dei finti. `ascoltatori_mongo`: CommandListener di PyMongo (solo i test)."""
+    lo `Smistatore` dei finti. `ascoltatori_mongo`: CommandListener di PyMongo (solo i test). `imap` e
+    `controllo_host`: il client IMAP e il controllo degli indirizzi dei server (i test passano il finto e un
+    controllo che accetta i nomi di prova)."""
+    imap = imap if imap is not None else ImapReale()
     imp = impostazioni if impostazioni is not None else Impostazioni()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     # Mai dati o token nei log, anche alzando il livello: httpx scrive ogni richiesta con l'URL completo, PyMongo in
@@ -127,7 +140,8 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
             await crea_indici(db, TUTTI_GLI_INDICI)
             async with httpx.AsyncClient(transport=trasporto_esterno, timeout=10,
                                          headers={"User-Agent": "sid-backend"}) as http:
-                app.state.servizi = costruisci_servizi(db, imp, orologio, http, emittente_oauth=emittente_oauth)
+                app.state.servizi = costruisci_servizi(db, imp, orologio, http, emittente_oauth=emittente_oauth,
+                                                       imap=imap, controllo_host=controllo_host)
                 # Il gestore delle sessioni MCP: un'app montata non riceve il ciclo di vita, lo apre l'app ospite
                 async with server_mcp.session_manager.run():
                     log.info("Backend avviato (%s, database %s)", imp.ambiente, imp.mongo_db)
@@ -155,6 +169,8 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.include_router(rotte_metadati_oauth)
     app.include_router(rotte_oauth)
     app.include_router(rotte_collegamenti)
+    app.include_router(rotte_caselle)
+    app.include_router(rotte_allegati)
 
     # Il server MCP: legge i servizi costruiti nel ciclo di vita; accetta solo il nome del sito come Host e come
     # Origin (protezione dal DNS rebinding dell'SDK)

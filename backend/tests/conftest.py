@@ -28,6 +28,7 @@ from app.impostazioni import Impostazioni
 from app.main import AppSid, crea_app
 from app.sicurezza.csrf import COOKIE_CSRF, HEADER_CSRF
 from tests.finti import AccountGoogle, GoogleFinto, OrologioFinto, Smistatore
+from tests.imap_finto import ImapFinto
 from tests.mongo_temporaneo import mongod_temporaneo
 
 ORIGINE = "https://sid.restservice.it"
@@ -121,6 +122,7 @@ class Ambiente:
     google: GoogleFinto
     # Quello che il test apre e va chiuso a fine test (i browser di `accedi`): si chiude prima di svuotare il database
     chiusure: AsyncExitStack
+    imap: ImapFinto  # il server IMAP finto dietro il servizio della posta
 
     @property
     def servizi(self) -> Servizi:
@@ -138,6 +140,11 @@ def client_http(app: AppSid, *, ip: str = IP_CLIENT, **opzioni_trasporto) -> htt
     """Un browser che parla con l'app senza rete (trasporto ASGI), dall'indirizzo `ip`."""
     trasporto = httpx.ASGITransport(app=app, client=(ip, 50000), **opzioni_trasporto)
     return httpx.AsyncClient(transport=trasporto, base_url=ORIGINE, follow_redirects=False)
+
+
+async def host_di_prova(host: str, porta: int) -> bool:
+    """Il controllo degli indirizzi dei server nei test: solo i nomi di prova (`.prova.invalid`, mai risolti)."""
+    return host.endswith(".prova.invalid")
 
 
 @asynccontextmanager
@@ -171,13 +178,15 @@ async def app_avviata(impostazioni: Impostazioni, orologio: OrologioFinto, *, go
     """App con ciclo di vita completo, Google finto e un client; alla fine svuota il database. Le chiamate esterne
     passano dallo `Smistatore`: nessuna va in rete."""
     google = google if google is not None else GoogleFinto(orologio)
-    app = crea_app(impostazioni, orologio=orologio, trasporto_esterno=Smistatore(**google.per_host()))
+    imap = ImapFinto()
+    app = crea_app(impostazioni, orologio=orologio, trasporto_esterno=Smistatore(**google.per_host()), imap=imap,
+                   controllo_host=host_di_prova)
     async with ciclo_di_vita(app):
         db = app.state.servizi.db
         try:
             # Le `chiusure` escono per prime (prima del client e prima di svuotare il database)
             async with client_http(app, **opzioni_trasporto) as http, AsyncExitStack() as chiusure:
-                yield Ambiente(ClientTest(http), app, impostazioni, orologio, google, chiusure)
+                yield Ambiente(ClientTest(http), app, impostazioni, orologio, google, chiusure, imap)
         finally:
             for nome in await db.list_collection_names():
                 await db[nome].delete_many({})

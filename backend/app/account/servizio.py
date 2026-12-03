@@ -2,10 +2,11 @@
 
 Copiato da rsTask, che l'aveva da Corda Rossa (`account/accesso.py`) e ridotto al solo Google: niente password,
 2FA o registrazione a passi (il primo accesso crea l'account). A differenza di Corda Rossa, state, nonce e
-verificatore PKCE non stanno in un cookie cifrato ma in Mongo (`token_monouso`, 10 minuti, monouso), legati al browser da un cookie: così uno
-state si usa una volta sola, anche se qualcuno ricopia l'indirizzo di ritorno.
+verificatore PKCE non stanno in un cookie cifrato ma in Mongo (`token_monouso`, 10 minuti, monouso), legati al
+browser da un cookie: così uno state si usa una volta sola, anche se qualcuno ricopia l'indirizzo di ritorno.
 
-Ritorno ripetuto (correzione di rsTask del 22/10/2026): con il sito installato come app su Android, il ritorno da Google
+Ritorno ripetuto (correzione di rsTask del 22/10/2026): con il sito installato come app su Android, il ritorno da
+Google
 si apre in Chrome e riesce, poi Android passa lo stesso indirizzo all'app installata, che lo richiede di nuovo senza
 più il cookie dello state, col cookie di sessione appena emesso (condiviso tra Chrome e l'app) oppure senza, se arriva
 nello stesso secondo e il cookie non c'è ancora. Per questo un ritorno con l'identità verificata si ricorda per 2

@@ -19,6 +19,7 @@ from app.errori import NonAutenticato, TroppeRichieste, Vietato
 from app.impostazioni import Impostazioni
 from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio
+from app.posta.servizio import ServizioPosta
 from app.registro.servizio import RegistroSicurezza
 from app.sicurezza.cifratura import Cifratura
 from app.sicurezza.limiti import Limitatore
@@ -39,6 +40,7 @@ class Servizi:
     # L'emittente OAuth scritto esattamente come lo dichiarano i metadati del server MCP (RFC 9728 e 8414 vogliono
     # che coincidano carattere per carattere)
     emittente_oauth: str
+    posta: ServizioPosta  # caselle collegate e operazioni sulla posta (gestionale e strumenti MCP)
 
 
 def servizi(request: Request) -> Servizi:
