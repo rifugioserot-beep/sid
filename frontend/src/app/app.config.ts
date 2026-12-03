@@ -6,6 +6,8 @@ import { provideHttpClient, withXsrfConfiguration } from '@angular/common/http';
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withXsrfConfiguration({ cookieName: '__Host-sid-csrf', headerName: 'X-CSRF-Token' })),
+    provideHttpClient(
+      withXsrfConfiguration({ cookieName: '__Host-sid-csrf', headerName: 'X-CSRF-Token' }),
+    ),
   ],
 };

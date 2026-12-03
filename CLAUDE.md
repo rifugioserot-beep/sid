@@ -69,7 +69,17 @@ utente `sid`, 127.0.0.1:8007, stesse protezioni di rsTask), **mai con PM2**.
 | `GET /.well-known/oauth-authorization-server`, `/oauth/*` | Claude (registrazione, autorizzazione, token) |
 | `POST/GET/DELETE /mcp`, `GET /.well-known/oauth-protected-resource/mcp` | Claude (server MCP) |
 
+## Messa in linea (03/12/2026)
+- DNS A su IONOS (`IonosDnsClient` di RS), vhost `/etc/apache2/sites-available/sid.conf` + `sid-ssl.conf` (copie in
+  `deploy/`; quello segnaposto in `/root/backups/sid-ssl.conf.segnaposto-20261203`).
+- Utente Mongo `sid_app` creato con `deploy/crea-utente-mongo.js` (ok dell'owner del 03/12 alle credenziali admin).
+- `sid-backend.service` abilitato e avviato; frontend in `/var/www/sid/browser` (build senza CSS critico in linea:
+  il suo `onload` lo bloccherebbe la CSP, come in rsTask).
+- Nel controllo dei siti (`/root/scripts/controllo-siti.sh`, SITI) e nei backup notturni
+  (`/root/scripts/backup-files-and-send.sh`: `/srv/sid`, l'unità systemd e il dump del database con `sid_app`).
+  Copie di prima: `*.bak-20261203-sid`.
+- Client Google del progetto «sid»: ambiti solo `openid`, `userinfo.email`, `userinfo.profile`.
+
 ## Stato e prossime fasi
-F1 (base, OAuth, MCP, posta, gestionale) scritta e testata il 03/12/2026; messa in linea in attesa di: client
-Google dell'owner, ok per creare `sid_app`, repo GitHub. Poi F2 WuBook e Fatture in Cloud, F3 MCP di rsTask, F4
-regole sulla posta, F5 Drive e calendari, F6 MCP di RS (dettagli nel piano).
+F1 in linea il 03/12/2026, in attesa del collaudo dell'owner dentro Claude; repo GitHub da creare. Poi F2 WuBook e
+Fatture in Cloud, F3 MCP di rsTask, F4 regole sulla posta, F5 Drive e calendari, F6 MCP di RS (dettagli nel piano).

@@ -3,29 +3,44 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Api, NuovaCasella, messaggioErrore } from './api';
 
-interface Fornitore { nome: string; host: string; nota: string; }
+interface Fornitore {
+  nome: string;
+  host: string;
+  nota: string;
+}
 
 // Server IMAP (porta 993) dei fornitori più comuni. Outlook e Hotmail non ci sono: non accettano più la password
 // per IMAP, vogliono un accesso con OAuth (arriverà con Microsoft Graph).
 const FORNITORI: Fornitore[] = [
-  { nome: 'Gmail', host: 'imap.gmail.com',
-    nota: 'Serve una «password per le app»: account Google → Sicurezza → Verifica in due passaggi → Password per le app.' },
+  {
+    nome: 'Gmail',
+    host: 'imap.gmail.com',
+    nota: 'Serve una «password per le app»: account Google → Sicurezza → Verifica in due passaggi → Password per le app.',
+  },
   { nome: 'PEC Aruba', host: 'imaps.pec.aruba.it', nota: '' },
   { nome: 'Aruba', host: 'imaps.aruba.it', nota: '' },
   { nome: 'Libero', host: 'imapmail.libero.it', nota: '' },
-  { nome: 'iCloud', host: 'imap.mail.me.com', nota: 'Serve una password specifica per le app, da appleid.apple.com.' },
-  { nome: 'Altro', host: '', nota: 'Il server IMAP (porta 993) te lo dice il tuo fornitore di posta.' },
+  {
+    nome: 'iCloud',
+    host: 'imap.mail.me.com',
+    nota: 'Serve una password specifica per le app, da appleid.apple.com.',
+  },
+  {
+    nome: 'Altro',
+    host: '',
+    nota: 'Il server IMAP (porta 993) te lo dice il tuo fornitore di posta.',
+  },
 ];
 
 // I codici con cui il backend rimanda alla pagina di accesso (app/account/servizio.py)
 const ERRORI_ACCESSO: Record<string, string> = {
-  accesso_non_valido: 'L\'accesso è scaduto o è partito da un\'altra finestra: riprova.',
-  accesso_annullato: 'Hai annullato l\'accesso su Google.',
+  accesso_non_valido: "L'accesso è scaduto o è partito da un'altra finestra: riprova.",
+  accesso_annullato: "Hai annullato l'accesso su Google.",
   google_non_riuscito: 'Google non ha risposto come doveva: riprova tra poco.',
-  email_non_verificata: 'L\'email di questo account Google non è verificata.',
+  email_non_verificata: "L'email di questo account Google non è verificata.",
   email_gia_collegata: 'Questa email è già collegata a un altro account Google.',
   account_disattivato: 'Questo account è disattivato.',
-  google_non_attivo: 'L\'accesso con Google non è ancora configurato su sid.',
+  google_non_attivo: "L'accesso con Google non è ancora configurato su sid.",
   troppi_tentativi: 'Troppi tentativi da questa connessione: aspetta qualche minuto.',
 };
 
@@ -69,7 +84,10 @@ export class App implements OnInit {
 
   protected async aggiungi(): Promise<void> {
     await this.esegui(async () => {
-      await this.api.aggiungiCasella({ ...this.nuova, utente: this.nuova.utente || this.nuova.indirizzo });
+      await this.api.aggiungiCasella({
+        ...this.nuova,
+        utente: this.nuova.utente || this.nuova.indirizzo,
+      });
       this.nuova = this.casellaVuota();
       this.fornitore = FORNITORI[0];
       return 'Casella collegata: sid è riuscito a entrare e ha trovato la cartella delle bozze.';
@@ -77,21 +95,31 @@ export class App implements OnInit {
   }
 
   protected async riprova(id: string): Promise<void> {
-    await this.esegui(async () => { await this.api.riprovaCasella(id); return 'La casella risponde.'; },
-      'La casella non risponde.');
+    await this.esegui(async () => {
+      await this.api.riprovaCasella(id);
+      return 'La casella risponde.';
+    }, 'La casella non risponde.');
   }
 
   protected async togli(id: string, nome: string): Promise<void> {
     if (confirm(`Togliere la casella «${nome}» da sid?`)) {
-      await this.esegui(async () => { await this.api.togliCasella(id); return 'Casella tolta.'; },
-        'Non sono riuscito a togliere la casella.');
+      await this.esegui(async () => {
+        await this.api.togliCasella(id);
+        return 'Casella tolta.';
+      }, 'Non sono riuscito a togliere la casella.');
     }
   }
 
   protected async togliCollegamento(id: string): Promise<void> {
-    if (confirm('Togliere questo collegamento? Claude non potrà più usare sid finché non lo ricolleghi.')) {
-      await this.esegui(async () => { await this.api.togliCollegamento(id); return 'Collegamento tolto.'; },
-        'Non sono riuscito a togliere il collegamento.');
+    if (
+      confirm(
+        'Togliere questo collegamento? Claude non potrà più usare sid finché non lo ricolleghi.',
+      )
+    ) {
+      await this.esegui(async () => {
+        await this.api.togliCollegamento(id);
+        return 'Collegamento tolto.';
+      }, 'Non sono riuscito a togliere il collegamento.');
     }
   }
 
@@ -102,7 +130,10 @@ export class App implements OnInit {
   }
 
   protected async esci(): Promise<void> {
-    await this.esegui(async () => { await this.api.esci(); return ''; }, 'Uscita non riuscita.');
+    await this.esegui(async () => {
+      await this.api.esci();
+      return '';
+    }, 'Uscita non riuscita.');
   }
 
   private async esegui(azione: () => Promise<string>, riserva: string): Promise<void> {
@@ -119,6 +150,13 @@ export class App implements OnInit {
   }
 
   private casellaVuota(): NuovaCasella {
-    return { nome: 'Gmail', indirizzo: '', imap_host: FORNITORI[0].host, imap_porta: 993, utente: '', password: '' };
+    return {
+      nome: 'Gmail',
+      indirizzo: '',
+      imap_host: FORNITORI[0].host,
+      imap_porta: 993,
+      utente: '',
+      password: '',
+    };
   }
 }

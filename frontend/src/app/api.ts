@@ -2,16 +2,41 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-export interface Utente { id: string; nome: string; email: string; admin: boolean; }
-export interface Configurazione { nome_sito: string; google_attivo: boolean; url_mcp: string; }
+export interface Utente {
+  id: string;
+  nome: string;
+  email: string;
+  admin: boolean;
+}
+export interface Configurazione {
+  nome_sito: string;
+  google_attivo: boolean;
+  url_mcp: string;
+}
 export interface Casella {
-  id: string; nome: string; indirizzo: string; imap_host: string; imap_porta: number;
-  cartella_bozze: string | null; creato_il: string; provata_il: string | null;
+  id: string;
+  nome: string;
+  indirizzo: string;
+  imap_host: string;
+  imap_porta: number;
+  cartella_bozze: string | null;
+  creato_il: string;
+  provata_il: string | null;
 }
 export interface NuovaCasella {
-  nome: string; indirizzo: string; imap_host: string; imap_porta: number; utente: string; password: string;
+  nome: string;
+  indirizzo: string;
+  imap_host: string;
+  imap_porta: number;
+  utente: string;
+  password: string;
 }
-export interface Collegamento { id: string; nome_client: string; creato_il: string; ultimo_uso_il: string | null; }
+export interface Collegamento {
+  id: string;
+  nome_client: string;
+  creato_il: string;
+  ultimo_uso_il: string | null;
+}
 
 /** Il messaggio dell'errore del backend (`messaggio`), oppure il testo di riserva se il server non ha spiegato. */
 export function messaggioErrore(e: unknown, riserva: string): string {
