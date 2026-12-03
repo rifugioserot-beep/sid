@@ -32,6 +32,12 @@ from app.database import crea_client, crea_indici
 from app.dipendenze import Servizi
 from app.errori import MiddlewareErroriImprevisti, registra_gestori
 from app.impostazioni import Impostazioni
+from app.oauth import repository as repo_oauth
+from app.oauth.repository import RepositoryOAuth
+from app.oauth.rotte import router as rotte_oauth
+from app.oauth.rotte import router_collegamenti as rotte_collegamenti
+from app.oauth.rotte import router_metadati as rotte_metadati_oauth
+from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio, adesso
 from app.registro import servizio as registro
 from app.registro.servizio import RegistroSicurezza
@@ -49,7 +55,7 @@ log = logging.getLogger("sid")
 LIMITE_CORPO_RICHIESTA = 1024 * 1024
 
 # Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
-TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI]
+TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI]
 
 
 def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient) -> Servizi:
@@ -63,8 +69,10 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
         google=google, utenti=RepositoryUtenti(db), token=RepositoryTokenMonouso(db, orologio=orologio),
         sessioni=gestore_sessioni, cifratura=cifratura, registro=registro_sicurezza,
         origine=imp.origine, admin_emails=imp.lista_admin, orologio=orologio)
+    oauth = ServizioOAuth(RepositoryOAuth(db), emittente=imp.origine, risorsa=imp.url_mcp, orologio=orologio)
     return Servizi(impostazioni=imp, db=db, orologio=orologio, cifratura=cifratura, sessioni=gestore_sessioni,
-                   limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza)
+                   limitatore=Limitatore(db, orologio=orologio), accesso=accesso, registro=registro_sicurezza,
+                   oauth=oauth, emittente_oauth=imp.origine)
 
 
 def _del_server_mcp(percorso: str) -> bool:
@@ -134,4 +142,7 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.add_middleware(MiddlewareErroriImprevisti)
     app.include_router(rotte_sito)
     app.include_router(rotte_account)
+    app.include_router(rotte_metadati_oauth)
+    app.include_router(rotte_oauth)
+    app.include_router(rotte_collegamenti)
     return AppSid(app)

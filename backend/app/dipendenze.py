@@ -17,6 +17,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.account.servizio import ServizioAccesso, UtenteCorrente
 from app.errori import NonAutenticato, TroppeRichieste, Vietato
 from app.impostazioni import Impostazioni
+from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio
 from app.registro.servizio import RegistroSicurezza
 from app.sicurezza.cifratura import Cifratura
@@ -34,6 +35,10 @@ class Servizi:
     limitatore: Limitatore
     accesso: ServizioAccesso  # accesso con Google e sessione del gestionale
     registro: RegistroSicurezza
+    oauth: ServizioOAuth  # server OAuth per Claude (registrazione, consenso, token, collegamenti)
+    # L'emittente OAuth scritto esattamente come lo dichiarano i metadati del server MCP (RFC 9728 e 8414 vogliono
+    # che coincidano carattere per carattere)
+    emittente_oauth: str
 
 
 def servizi(request: Request) -> Servizi:
