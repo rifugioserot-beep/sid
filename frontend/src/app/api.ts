@@ -1,0 +1,80 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+export interface Utente { id: string; nome: string; email: string; admin: boolean; }
+export interface Configurazione { nome_sito: string; google_attivo: boolean; url_mcp: string; }
+export interface Casella {
+  id: string; nome: string; indirizzo: string; imap_host: string; imap_porta: number;
+  cartella_bozze: string | null; creato_il: string; provata_il: string | null;
+}
+export interface NuovaCasella {
+  nome: string; indirizzo: string; imap_host: string; imap_porta: number; utente: string; password: string;
+}
+export interface Collegamento { id: string; nome_client: string; creato_il: string; ultimo_uso_il: string | null; }
+
+/** Il messaggio dell'errore del backend (`messaggio`), oppure il testo di riserva se il server non ha spiegato. */
+export function messaggioErrore(e: unknown, riserva: string): string {
+  if (e instanceof HttpErrorResponse && typeof e.error?.messaggio === 'string') {
+    return e.error.messaggio;
+  }
+  return riserva;
+}
+
+/** Le API del gestionale di sid; lo stato condiviso sta qui, nei signal. */
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private readonly http = inject(HttpClient);
+
+  readonly utente = signal<Utente | null>(null);
+  readonly configurazione = signal<Configurazione | null>(null);
+  readonly caselle = signal<Casella[]>([]);
+  readonly collegamenti = signal<Collegamento[]>([]);
+
+  async carica(): Promise<void> {
+    const [sessione, configurazione] = await Promise.all([
+      firstValueFrom(this.http.get<{ utente: Utente | null }>('/api/auth/sessione')),
+      firstValueFrom(this.http.get<Configurazione>('/api/configurazione')),
+    ]);
+    this.configurazione.set(configurazione);
+    this.utente.set(sessione.utente);
+    if (sessione.utente) {
+      await Promise.all([this.caricaCaselle(), this.caricaCollegamenti()]);
+    }
+  }
+
+  async caricaCaselle(): Promise<void> {
+    this.caselle.set(await firstValueFrom(this.http.get<Casella[]>('/api/caselle')));
+  }
+
+  async caricaCollegamenti(): Promise<void> {
+    this.collegamenti.set(await firstValueFrom(this.http.get<Collegamento[]>('/api/collegamenti')));
+  }
+
+  async aggiungiCasella(nuova: NuovaCasella): Promise<void> {
+    await firstValueFrom(this.http.post<Casella>('/api/caselle', nuova));
+    await this.caricaCaselle();
+  }
+
+  async riprovaCasella(id: string): Promise<void> {
+    await firstValueFrom(this.http.post<Casella>(`/api/caselle/${id}/prova`, {}));
+    await this.caricaCaselle();
+  }
+
+  async togliCasella(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`/api/caselle/${id}`));
+    await this.caricaCaselle();
+  }
+
+  async togliCollegamento(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`/api/collegamenti/${id}`));
+    await this.caricaCollegamenti();
+  }
+
+  async esci(): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/esci', {}));
+    this.utente.set(null);
+    this.caselle.set([]);
+    this.collegamenti.set([]);
+  }
+}

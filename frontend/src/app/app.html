@@ -1,0 +1,94 @@
+<header>
+  <span class="marchio">sid</span>
+  @if (api.utente(); as u) {
+    <span class="chi">{{ u.email }} · <button class="link" (click)="esci()">Esci</button></span>
+  }
+</header>
+
+<main>
+  @if (messaggio()) { <p class="avviso ok" role="status">{{ messaggio() }}</p> }
+  @if (errore()) { <p class="avviso ko" role="alert">{{ errore() }}</p> }
+
+  @if (!pronto()) {
+    <p class="attesa">Un momento…</p>
+  } @else if (!api.utente()) {
+    <section class="scheda accesso">
+      <h1>sid, il tuo assistente personale</h1>
+      <p>Collega le tue caselle di posta e usale da Claude, anche a voce dal telefono.</p>
+      @if (erroreAccesso()) { <p class="avviso ko" role="alert">{{ erroreAccesso() }}</p> }
+      <a class="pulsante principale" href="/api/auth/google/inizio">Entra con Google</a>
+    </section>
+  } @else {
+    <section class="scheda">
+      <h2>Collega sid a Claude</h2>
+      <ol>
+        <li>In Claude apri <strong>Impostazioni → Connettori</strong> e scegli
+          <strong>Aggiungi connettore personalizzato</strong>.</li>
+        <li>Come nome scrivi <strong>sid</strong>, come indirizzo:
+          <span class="url">{{ api.configurazione()?.url_mcp }}</span>
+          <button class="piccolo" (click)="copia(api.configurazione()?.url_mcp ?? '')">
+            {{ copiato() ? 'Copiato' : 'Copia' }}</button></li>
+        <li>Premi <strong>Connetti</strong>: si apre sid, entra con Google e premi <strong>Consenti</strong>.</li>
+        <li>Poi chiedi a Claude, per esempio: «che mail ho ricevuto oggi?».</li>
+      </ol>
+    </section>
+
+    <section class="scheda">
+      <h2>Caselle di posta</h2>
+      @for (c of api.caselle(); track c.id) {
+        <div class="riga">
+          <div>
+            <strong>{{ c.nome }}</strong> · {{ c.indirizzo }}
+            <div class="nota">{{ c.imap_host }} · bozze in «{{ c.cartella_bozze ?? 'non trovate' }}»
+              @if (c.provata_il) { · provata il {{ c.provata_il | date: 'd/M/yyyy HH:mm' }} }</div>
+          </div>
+          <div class="azioni">
+            <button class="piccolo" [disabled]="occupato()" (click)="riprova(c.id)">Riprova</button>
+            <button class="piccolo" [disabled]="occupato()" (click)="togli(c.id, c.nome)">Togli</button>
+          </div>
+        </div>
+      } @empty {
+        <p class="nota">Nessuna casella collegata.</p>
+      }
+
+      <form class="modulo" (ngSubmit)="aggiungi()">
+        <h3>Aggiungi una casella</h3>
+        <label>Fornitore
+          <select [ngModel]="fornitore.nome" (ngModelChange)="scegliFornitore($event)" name="fornitore">
+            @for (f of fornitori; track f.nome) { <option [value]="f.nome">{{ f.nome }}</option> }
+          </select>
+        </label>
+        @if (fornitore.nota) { <p class="nota">{{ fornitore.nota }}</p> }
+        <label>Nome della casella <input [(ngModel)]="nuova.nome" name="nome" required maxlength="60"
+          placeholder="es. Gmail personale"></label>
+        <label>Indirizzo email <input [(ngModel)]="nuova.indirizzo" name="indirizzo" type="email" required
+          autocomplete="email"></label>
+        <label>Server IMAP <input [(ngModel)]="nuova.imap_host" name="imap_host" required
+          placeholder="es. imap.gmail.com"></label>
+        <label>Nome utente <input [(ngModel)]="nuova.utente" name="utente" placeholder="di solito l'indirizzo email"
+          autocomplete="username"></label>
+        <label>Password <input [(ngModel)]="nuova.password" name="password" type="password" required
+          autocomplete="new-password"></label>
+        <button class="pulsante principale" type="submit" [disabled]="occupato()">
+          {{ occupato() ? 'Provo la casella…' : 'Prova e aggiungi' }}</button>
+        <p class="nota">sid prova a entrare prima di salvare. La password resta cifrata e Claude non la vede mai.</p>
+      </form>
+    </section>
+
+    <section class="scheda">
+      <h2>Collegamenti a Claude</h2>
+      @for (c of api.collegamenti(); track c.id) {
+        <div class="riga">
+          <div>
+            <strong>{{ c.nome_client }}</strong>
+            <div class="nota">collegato il {{ c.creato_il | date: 'd/M/yyyy HH:mm' }}
+              @if (c.ultimo_uso_il) { · usato l'ultima volta il {{ c.ultimo_uso_il | date: 'd/M/yyyy HH:mm' }} }</div>
+          </div>
+          <button class="piccolo" [disabled]="occupato()" (click)="togliCollegamento(c.id)">Togli</button>
+        </div>
+      } @empty {
+        <p class="nota">Nessun collegamento: segui i passi qui sopra.</p>
+      }
+    </section>
+  }
+</main>
