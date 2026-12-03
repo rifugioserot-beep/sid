@@ -35,6 +35,10 @@ from app.connettore.server import crea_server_mcp, impostazioni_auth
 from app.database import crea_client, crea_indici
 from app.dipendenze import Servizi
 from app.errori import MiddlewareErroriImprevisti, registra_gestori
+from app.fic import repository as repo_fic
+from app.fic.repository import RepositoryAziendeFic
+from app.fic.rotte import router as rotte_fic
+from app.fic.servizio import ServizioFic
 from app.impostazioni import Impostazioni
 from app.oauth import repository as repo_oauth
 from app.oauth.repository import RepositoryOAuth
@@ -70,7 +74,7 @@ LIMITE_CORPO_RICHIESTA = 1024 * 1024
 
 # Gli indici di tutti i moduli, creati (o ritrovati identici) a ogni avvio
 TUTTI_GLI_INDICI = [sessioni.INDICI, limiti.INDICI, repo_account.INDICI, registro.INDICI, repo_oauth.INDICI,
-                    repo_posta.INDICI, repo_wubook.INDICI]
+                    repo_posta.INDICI, repo_wubook.INDICI, repo_fic.INDICI]
 
 
 def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio, http: httpx.AsyncClient, *,
@@ -94,7 +98,8 @@ def costruisci_servizi(db: AsyncDatabase, imp: Impostazioni, orologio: Orologio,
                                        origine=imp.origine, orologio=orologio, controllo_host=controllo_host),
                    wubook=ServizioWuBook(RepositoryStruttureWuBook(db), cifratura, http,
                                          CacheMemoria(orologio=orologio), orologio=orologio,
-                                         attesa_riprova_s=attesa_wubook_s))
+                                         attesa_riprova_s=attesa_wubook_s),
+                   fic=ServizioFic(RepositoryAziendeFic(db), cifratura, http, orologio=orologio))
 
 
 def _del_server_mcp(percorso: str) -> bool:
@@ -182,6 +187,7 @@ def crea_app(impostazioni: Impostazioni | None = None, *, orologio: Orologio = a
     app.include_router(rotte_caselle)
     app.include_router(rotte_allegati)
     app.include_router(rotte_wubook)
+    app.include_router(rotte_fic)
 
     # Il server MCP: legge i servizi costruiti nel ciclo di vita; accetta solo il nome del sito come Host e come
     # Origin (protezione dal DNS rebinding dell'SDK)

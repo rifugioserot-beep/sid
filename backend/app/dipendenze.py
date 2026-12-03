@@ -16,6 +16,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from app.account.servizio import ServizioAccesso, UtenteCorrente
 from app.errori import NonAutenticato, TroppeRichieste, Vietato
+from app.fic.servizio import ServizioFic
 from app.impostazioni import Impostazioni
 from app.oauth.servizio import ServizioOAuth
 from app.orologio import Orologio
@@ -43,6 +44,7 @@ class Servizi:
     emittente_oauth: str
     posta: ServizioPosta  # caselle collegate e operazioni sulla posta (gestionale e strumenti MCP)
     wubook: ServizioWuBook  # strutture WuBook dell'utente, camere libere e prezzi, prenotazioni
+    fic: ServizioFic  # aziende di Fatture in Cloud dell'utente, fatture ricevute ed emesse
 
 
 def servizi(request: Request) -> Servizi:

@@ -38,6 +38,13 @@ export interface Collegamento {
   ultimo_uso_il: string | null;
 }
 
+export interface AziendaFic {
+  id: string;
+  nome: string;
+  azienda_id: number;
+  creato_il: string;
+}
+
 export interface StrutturaWuBook {
   id: string;
   nome: string;
@@ -62,6 +69,20 @@ export class Api {
   readonly caselle = signal<Casella[]>([]);
   readonly collegamenti = signal<Collegamento[]>([]);
   readonly strutture = signal<StrutturaWuBook[]>([]);
+  readonly aziende = signal<AziendaFic[]>([]);
+
+  async caricaAziende(): Promise<void> {
+    this.aziende.set(await firstValueFrom(this.http.get<AziendaFic[]>('/api/fic')));
+  }
+
+  async collegaFic(token: string): Promise<void> {
+    this.aziende.set(await firstValueFrom(this.http.post<AziendaFic[]>('/api/fic', { token })));
+  }
+
+  async togliAzienda(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`/api/fic/${id}`));
+    await this.caricaAziende();
+  }
 
   async carica(): Promise<void> {
     const [sessione, configurazione] = await Promise.all([
@@ -71,7 +92,12 @@ export class Api {
     this.configurazione.set(configurazione);
     this.utente.set(sessione.utente);
     if (sessione.utente) {
-      await Promise.all([this.caricaCaselle(), this.caricaCollegamenti(), this.caricaStrutture()]);
+      await Promise.all([
+        this.caricaCaselle(),
+        this.caricaCollegamenti(),
+        this.caricaStrutture(),
+        this.caricaAziende(),
+      ]);
     }
   }
 

@@ -97,6 +97,26 @@
     </section>
 
     <section class="scheda">
+      <h2>Fatture in Cloud</h2>
+      <p class="nota">In Fatture in Cloud: Impostazioni → Applicazioni collegate → collega l'applicazione, scegli
+        l'azienda e i permessi «Documenti ricevuti» e «Fatture» in lettura, poi copia qui il token.</p>
+      @for (a of api.aziende(); track a.id) {
+        <div class="riga">
+          <div><strong>{{ a.nome }}</strong>
+            <div class="nota">collegata il {{ a.creato_il | date: 'd/M/yyyy HH:mm' }}</div></div>
+          <button class="piccolo" [disabled]="occupato()" (click)="togliAzienda(a.id, a.nome)">Togli</button>
+        </div>
+      } @empty {
+        <p class="nota">Nessuna azienda collegata.</p>
+      }
+      <form class="modulo" (ngSubmit)="collegaFic()">
+        <label>Token di Fatture in Cloud <input [(ngModel)]="tokenFic" name="token_fic" type="password" required
+          autocomplete="off"></label>
+        <button class="pulsante principale" type="submit" [disabled]="occupato()">Prova e collega</button>
+      </form>
+    </section>
+
+    <section class="scheda">
       <h2>Collegamenti a Claude</h2>
       @for (c of api.collegamenti(); track c.id) {
         <div class="riga">

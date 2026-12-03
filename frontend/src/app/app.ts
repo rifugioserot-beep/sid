@@ -129,6 +129,25 @@ export class App implements OnInit {
     setTimeout(() => this.copiato.set(false), 2000);
   }
 
+  protected tokenFic = '';
+
+  protected async collegaFic(): Promise<void> {
+    await this.esegui(async () => {
+      await this.api.collegaFic(this.tokenFic);
+      this.tokenFic = '';
+      return 'Fatture in Cloud collegato.';
+    }, 'Non sono riuscito a collegare Fatture in Cloud.');
+  }
+
+  protected async togliAzienda(id: string, nome: string): Promise<void> {
+    if (confirm(`Togliere «${nome}» da sid?`)) {
+      await this.esegui(async () => {
+        await this.api.togliAzienda(id);
+        return 'Azienda tolta.';
+      }, "Non sono riuscito a togliere l'azienda.");
+    }
+  }
+
   protected nuovaStruttura = { nome: '', chiave: '' };
 
   protected async aggiungiStruttura(): Promise<void> {
